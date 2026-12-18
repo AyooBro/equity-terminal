@@ -1,0 +1,162 @@
+"""Single source of truth for colors, fonts, the shared Plotly template and app CSS.
+
+Color rules (strict):
+- GREEN only for gain / growth / positive / beat / buy.
+- RED only for decline / loss / negative / miss / sell.
+- Neutral series use BLUE / GRAY / AMBER, never green or red.
+"""
+from __future__ import annotations
+
+import plotly.graph_objects as go
+import plotly.io as pio
+
+# ---------------------------------------------------------------- palette
+BG = "#0B0E14"          # page background (near-black)
+PANEL = "#131823"       # card panels
+PANEL_2 = "#1A2030"     # raised elements / hover
+BORDER = "#262E3F"      # subtle borders
+GRID = "#1E2533"        # faint chart gridlines
+TEXT = "#D8DEE9"        # primary text
+MUTED = "#8A94A7"       # secondary text / labels
+FAINT = "#5B6578"       # tertiary text
+
+GREEN = "#2EBD85"       # positive ONLY
+RED = "#F6465D"         # negative ONLY
+GREEN_FILL = "rgba(46,189,133,0.15)"
+RED_FILL = "rgba(246,70,93,0.15)"
+
+BLUE = "#4C9AFF"        # primary neutral series
+BLUE_SOFT = "rgba(76,154,255,0.35)"
+AMBER = "#F5A623"       # terminal accent (headings, secondary neutral series)
+GRAY = "#7B8BA8"        # tertiary neutral series
+VIOLET = "#A78BFA"      # quaternary neutral series (e.g. SMA 200)
+VOLUME = "rgba(123,139,168,0.35)"
+
+NEUTRAL_SERIES = [BLUE, AMBER, GRAY, VIOLET, "#38BDF8"]
+
+FONT_SANS = "Inter, 'Segoe UI', system-ui, -apple-system, sans-serif"
+FONT_MONO = "'JetBrains Mono', 'IBM Plex Mono', Consolas, 'Courier New', monospace"
+
+UP_ARROW = "▲"
+DOWN_ARROW = "▼"
+FLAT_MARK = "■"
+
+
+def signed_color(value: float | None) -> str:
+    """Return GREEN for >0, RED for <0, MUTED for zero / missing."""
+    if value is None or value != value:  # NaN check
+        return MUTED
+    if value > 0:
+        return GREEN
+    if value < 0:
+        return RED
+    return MUTED
+
+
+def arrow(value: float | None) -> str:
+    """Arrow glyph so sign is readable without relying on hue."""
+    if value is None or value != value:
+        return ""
+    if value > 0:
+        return UP_ARROW
+    if value < 0:
+        return DOWN_ARROW
+    return FLAT_MARK
+
+
+# ---------------------------------------------------------------- plotly
+TEMPLATE_NAME = "terminal"
+
+
+def _build_template() -> go.layout.Template:
+    axis = dict(
+        gridcolor=GRID, zerolinecolor=BORDER, linecolor=BORDER,
+        tickfont=dict(family=FONT_MONO, size=11, color=MUTED),
+        title=dict(font=dict(size=11, color=MUTED)),
+        showspikes=True, spikecolor=FAINT, spikethickness=1, spikedash="dot",
+    )
+    return go.layout.Template(
+        layout=go.Layout(
+            paper_bgcolor=PANEL,
+            plot_bgcolor=PANEL,
+            font=dict(family=FONT_SANS, size=12, color=TEXT),
+            title=dict(font=dict(size=14, color=TEXT), x=0.01, xanchor="left"),
+            colorway=NEUTRAL_SERIES,
+            xaxis=axis,
+            yaxis=axis,
+            legend=dict(bgcolor="rgba(0,0,0,0)", font=dict(size=11, color=MUTED),
+                        orientation="h", yanchor="bottom", y=1.0, x=1, xanchor="right"),
+            hoverlabel=dict(bgcolor=PANEL_2, bordercolor=BORDER,
+                            font=dict(family=FONT_MONO, size=12, color=TEXT)),
+            margin=dict(l=10, r=10, t=40, b=10),
+            hovermode="x unified",
+        )
+    )
+
+
+pio.templates[TEMPLATE_NAME] = _build_template()
+
+
+# ---------------------------------------------------------------- CSS
+APP_CSS = f"""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap');
+html, body, [class*="css"] {{ font-family: {FONT_SANS}; }}
+.block-container {{ padding-top: 2.6rem; padding-bottom: 2rem; max-width: 1400px; }}
+.mono {{ font-family: {FONT_MONO}; font-variant-numeric: tabular-nums; }}
+.up {{ color: {GREEN}; }} .down {{ color: {RED}; }} .flat {{ color: {MUTED}; }}
+.muted {{ color: {MUTED}; }} .faint {{ color: {FAINT}; font-size: 0.78rem; }}
+
+/* macro bar */
+.macro-bar {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 1px; background: {BORDER}; border: 1px solid {BORDER}; border-radius: 6px; overflow: hidden; }}
+.macro-cell {{ background: {PANEL}; padding: 6px 10px; }}
+.macro-label {{ color: {AMBER}; font-size: 0.70rem; letter-spacing: .06em; text-transform: uppercase; }}
+.macro-value {{ font-family: {FONT_MONO}; font-size: 0.9rem; color: {TEXT}; white-space: nowrap; }}
+.macro-chg {{ font-family: {FONT_MONO}; font-size: 0.75rem; margin-left: 6px; white-space: nowrap; display: inline-block; }}
+
+/* cards */
+.card {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: 6px; padding: 14px 18px; }}
+.card-title {{ color: {AMBER}; font-size: 0.75rem; letter-spacing: .08em; text-transform: uppercase; margin-bottom: 6px; }}
+.hdr-name {{ font-size: 1.55rem; font-weight: 600; color: {TEXT}; line-height: 1.2; }}
+.hdr-ticker {{ font-family: {FONT_MONO}; color: {AMBER}; font-size: 1.0rem; margin-left: 8px; }}
+.hdr-meta {{ color: {MUTED}; font-size: 0.82rem; margin-top: 2px; }}
+.hdr-price {{ font-family: {FONT_MONO}; font-size: 2.0rem; font-weight: 600; color: {TEXT}; }}
+.hdr-chg {{ font-family: {FONT_MONO}; font-size: 1.0rem; margin-left: 10px; }}
+.hdr-desc {{ color: {MUTED}; font-size: 0.86rem; margin-top: 10px; }}
+.kv {{ display: flex; flex-direction: column; }}
+.kv-k {{ color: {MUTED}; font-size: 0.72rem; text-transform: uppercase; letter-spacing: .05em; }}
+.kv-v {{ font-family: {FONT_MONO}; font-size: 1.0rem; color: {TEXT}; white-space: nowrap; }}
+.chip {{ display: inline-block; padding: 1px 8px; border: 1px solid {BORDER}; border-radius: 10px;
+  color: {MUTED}; font-size: 0.72rem; margin-right: 6px; background: {PANEL_2}; }}
+
+/* 52-week range bar */
+.rng-wrap {{ margin-top: 4px; }}
+.rng-track {{ position: relative; height: 6px; background: {PANEL_2}; border: 1px solid {BORDER}; border-radius: 3px; }}
+.rng-fill {{ position: absolute; left: 0; top: 0; bottom: 0; background: {BLUE_SOFT}; border-radius: 3px; }}
+.rng-dot {{ position: absolute; top: -4px; width: 3px; height: 12px; background: {TEXT}; border-radius: 1px; }}
+.rng-labels {{ display: flex; justify-content: space-between; font-family: {FONT_MONO}; font-size: 0.75rem; color: {MUTED}; }}
+
+/* sticky section nav */
+/* Streamlit wraps keyed containers in a same-height div, so the wrapper must be sticky. */
+div:has(> .st-key-secnav) {{ position: sticky; top: 0; z-index: 990; }}
+.st-key-secnav {{ background: {BG}; border-bottom: 1px solid {BORDER}; padding: 14px 0 8px 0; }}
+header[data-testid="stHeader"] {{ background: transparent; pointer-events: none; }}
+header[data-testid="stHeader"] * {{ pointer-events: auto; }}
+.secnav a {{ color: {MUTED}; text-decoration: none; font-size: 0.78rem; margin-right: 16px;
+  text-transform: uppercase; letter-spacing: .05em; }}
+.secnav a:hover {{ color: {AMBER}; }}
+.sec-anchor {{ scroll-margin-top: 3.5rem; }}
+.section-h {{ color: {TEXT}; font-size: 1.05rem; font-weight: 600; border-left: 3px solid {AMBER};
+  padding-left: 8px; margin: 18px 0 8px 0; }}
+.caption {{ color: {MUTED}; font-size: 0.80rem; margin-top: -6px; }}
+
+/* skeleton loader */
+.skel {{ background: linear-gradient(90deg, {PANEL} 25%, {PANEL_2} 50%, {PANEL} 75%);
+  background-size: 200% 100%; animation: skel 1.2s infinite; border-radius: 6px; }}
+@keyframes skel {{ 0% {{ background-position: 200% 0; }} 100% {{ background-position: -200% 0; }} }}
+
+.footer {{ color: {FAINT}; font-size: 0.75rem; border-top: 1px solid {BORDER}; margin-top: 28px; padding-top: 10px; }}
+div[data-testid="stPlotlyChart"] {{ border: 1px solid {BORDER}; border-radius: 6px; overflow: hidden; }}
+</style>
+"""

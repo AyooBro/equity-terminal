@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+scratch/
+.env
+.streamlit/secrets.toml
+data/watchlist.json
+.DS_Store
