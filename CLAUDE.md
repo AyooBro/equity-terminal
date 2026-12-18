@@ -14,10 +14,11 @@ Python 3.12 venv in `.venv/`, Streamlit 1.68, pandas 3.1, numpy 2.5, Plotly 7.2,
 
 ## Folder map
 - `app.py` layout only: macro bar → search → sticky nav → sections → footer. `SECTIONS` list drives the nav.
-- `core/` pure logic, no UI: `fetch.py` (retry/backoff/timeout → FetchResult), `data.py` + `data_fin.py` (ONLY places that import yfinance; st.cache_data; data_fin = statements, dividends, unadjusted closes, FX, peers), `normalize.py` (raw → models), `models.py` (dataclasses incl. Financials, Ratio), `prices.py`, `technicals.py`, `fmt.py` (1.2B / 12.4% / N/A).
+- `core/` pure logic, no UI: `fetch.py` (retry/backoff/timeout → FetchResult), `data.py` + `data_fin.py` + `data_events.py` (ONLY places that import yfinance; st.cache_data; data_fin = statements, dividends, unadjusted closes, FX, peers; data_events = raw earnings/ownership/news/analyst bundles), `normalize.py` (raw → models), `models.py` (dataclasses incl. Financials, Ratio), `prices.py`, `fmt.py` (1.2B / 12.4% / N/A).
+- Technicals/events: `technicals.py` (SMA, RSI, MACD, Bollinger, volume trend) + `risk.py` (windows, vol, Sharpe, drawdown, weekly beta) + `tech_read.py` (read-out chips); `earnings.py`, `ownership.py` (holders, insider classification), `news.py` (parse, relevance, keyword sentiment), `analyst.py` (distribution, targets, rating changes).
 - Ratios: `statements.py` (clean frames oldest→newest, `row(df, key)` aliases, TTM sum, CAGR, YoY tables) → `ratio_context.py` (TTM/latest-BS/averages, FX + GBp, ADR share factor, FY market caps) → `ratios.py` (valuation/profitability/health/efficiency) + `ratios_extra.py` (growth, dividends, `attach_peers`) ; `peers.py` (Yahoo-basis peer metrics, median, verdict); `fundamentals.py` (`load_fundamentals(profile)` orchestrates all of it); `trends.py` (FY+TTM trend frame, cash bridge).
 - Valuation: `dcf.py` (pure FCFF math, WACC, scenarios, sensitivity grids; constants/clamps at top) ← `dcf_inputs.py` (`build_setup(ctx, info, rf)`: defaults + provenance + FCFF derivation) ; `comps.py` (peer stats, implied prices) ; `football.py` (ranges) ; `valuation.py` (glue: subject metrics, exit multiple, DCF range). `data.get_risk_free()` (^TNX from the macro cache), `data_fin.get_peer_snapshot()` (manually added peers).
-- `ui/`: `theme.py` (palette, Plotly template "terminal", APP_CSS), `charts.py` (price figure), `fin_charts.py` (growth bars, margins, donut, waterfall), `stmt_table.py`, `val_charts.py` (bridge, FCF bars, heatmap, comps bars, football field), `dcf_tables.py`, `widgets.py` (HTML snippets, sparkline, badge), `sections/*.py` (one `render()` per tear-sheet section).
+- `ui/`: `theme.py` (palette, Plotly template "terminal", APP_CSS), `charts.py` (price figure), `fin_charts.py` (growth bars, margins, donut, waterfall), `stmt_table.py`, `val_charts.py` (bridge, FCF bars, heatmap, comps bars, football field), `dcf_tables.py`, `tech_charts.py`, `event_charts.py`, `analyst_charts.py`, `widgets.py` (HTML snippets, sparkline, badge), `sections/*.py` (one `render()` per tear-sheet section; Phase 4 sections take only `profile` and fetch their own data).
 - `tests/` pytest, fixtures are hand-built dicts/DataFrames shaped like real yfinance output.
 
 ## Conventions
@@ -45,5 +46,6 @@ Python 3.12 venv in `.venv/`, Streamlit 1.68, pandas 3.1, numpy 2.5, Plotly 7.2,
 - Expanders lose their open state if the label changes: keep labels constant (put toggled info inside).
 - Number inputs: round min/max to the display grid and clamp the default into them, or Streamlit raises.
 - Resetting inputs: put a counter in the widget keys and bump it in an `on_click` callback (deleting keys does not refresh the browser).
-- Valuation is one `@st.fragment`: edits rerun only that section.
+- Valuation and technicals are each one `@st.fragment`: edits/radios rerun only that section.
+- Plotly legends: put them in their own band between title and plot (top margin) or they collide with lines; data-colored traces (beat/miss bars) need dummy legend keys.
 - Ratio cards use CSS columns (`.rgrid`, `break-inside: avoid`) so cards of different heights pack without gaps.
