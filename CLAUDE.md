@@ -1,7 +1,7 @@
 # Equity Research Terminal — working notes for Claude
 
 Spec: `docs/SPEC.md` (read only the sections your phase needs). Progress/next step: `docs/PROGRESS.md`.
-yfinance quirks: `docs/DATA_NOTES.md` (read before touching core/data.py or normalize.py).
+yfinance quirks: `docs/DATA_NOTES.md` (read before touching core/data*.py, normalize.py, statements.py or ratios).
 
 ## Stack
 Python 3.12 venv in `.venv/`, Streamlit 1.68, pandas 3.1, numpy 2.5, Plotly 7.2, yfinance 1.9.0 (pinned in requirements.txt).
@@ -14,8 +14,9 @@ Python 3.12 venv in `.venv/`, Streamlit 1.68, pandas 3.1, numpy 2.5, Plotly 7.2,
 
 ## Folder map
 - `app.py` layout only: macro bar → search → sticky nav → sections → footer. `SECTIONS` list drives the nav.
-- `core/` pure logic, no UI: `fetch.py` (retry/backoff/timeout → FetchResult), `data.py` (ONLY place that imports yfinance; st.cache_data), `normalize.py` (raw → models), `models.py` (dataclasses), `prices.py` (ranges, resample, rebase, session gaps), `technicals.py`, `fmt.py` (1.2B / 12.4% / N/A).
-- `ui/`: `theme.py` (palette, Plotly template "terminal", APP_CSS), `charts.py` (every figure), `widgets.py` (HTML snippets), `sections/*.py` (one `render()` per tear-sheet section).
+- `core/` pure logic, no UI: `fetch.py` (retry/backoff/timeout → FetchResult), `data.py` + `data_fin.py` (ONLY places that import yfinance; st.cache_data; data_fin = statements, dividends, unadjusted closes, FX, peers), `normalize.py` (raw → models), `models.py` (dataclasses incl. Financials, Ratio), `prices.py`, `technicals.py`, `fmt.py` (1.2B / 12.4% / N/A).
+- Ratios: `statements.py` (clean frames oldest→newest, `row(df, key)` aliases, TTM sum, CAGR, YoY tables) → `ratio_context.py` (TTM/latest-BS/averages, FX + GBp, ADR share factor, FY market caps) → `ratios.py` (valuation/profitability/health/efficiency) + `ratios_extra.py` (growth, dividends, `attach_peers`) ; `peers.py` (Yahoo-basis peer metrics, median, verdict); `fundamentals.py` (`load_fundamentals(profile)` orchestrates all of it); `trends.py` (FY+TTM trend frame, cash bridge).
+- `ui/`: `theme.py` (palette, Plotly template "terminal", APP_CSS), `charts.py` (price figure), `fin_charts.py` (growth bars, margins, donut, waterfall), `stmt_table.py`, `widgets.py` (HTML snippets, sparkline, badge), `sections/*.py` (one `render()` per tear-sheet section).
 - `tests/` pytest, fixtures are hand-built dicts/DataFrames shaped like real yfinance output.
 
 ## Conventions
@@ -26,6 +27,9 @@ Python 3.12 venv in `.venv/`, Streamlit 1.68, pandas 3.1, numpy 2.5, Plotly 7.2,
 - Every chart: title, axis units, one-line takeaway via `widgets.caption()`. Derived numbers get a hover `title=` with the formula/source.
 - Currency shown wherever a price appears (`fmt_price(v, currency)`); funds use net assets instead of market cap.
 - Files under ~300 lines; type hints + docstrings on core functions.
+- Ratios: computed from statements (TTM flows, latest BS, avg of latest + year-ago BS), never Yahoo's; valuation = market cap ÷ statement totals in the financial currency. n/m (negative base) → value None + note. Banks/insurers → `NM_BANK` note.
+- Peer badges: subject value vs median of ≥3 peers' Yahoo `info` metrics (`peers.yahoo_metrics`); growth compares Yahoo MRQ for both (`peer_basis="yahoo"`); `"none"` = median shown, no verdict. Within ±5% = in line.
+- Statement tables: only `stmt_table.GROWTH_ROWS` get green ▲/red ▼; other rows show a grey +/− with no arrow. Loss (negative) bars are always red.
 
 ## Color rules (strict; constants in ui/theme.py)
 - GREEN (#2EBD85) only for gain/growth/beat/buy; RED (#F6465D) only for loss/decline/miss/sell.
@@ -37,3 +41,5 @@ Python 3.12 venv in `.venv/`, Streamlit 1.68, pandas 3.1, numpy 2.5, Plotly 7.2,
 - Sticky elements: use `st.container(key=...)` and make its wrapper sticky via `div:has(> .st-key-...)`.
 - Plotly ignores tz offsets: plot exchange-local naive times (`charts._local_naive`) and hide gaps with rangebreaks.
 - Selectbox keyed by query (`pick::<query>`) so a new search resets the choice.
+- Expanders lose their open state if the label changes: keep labels constant (put toggled info inside).
+- Ratio cards use CSS columns (`.rgrid`, `break-inside: avoid`) so cards of different heights pack without gaps.

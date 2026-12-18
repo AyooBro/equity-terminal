@@ -139,10 +139,11 @@ html, body, [class*="css"] {{ font-family: {FONT_SANS}; }}
 
 /* sticky section nav */
 /* Streamlit wraps keyed containers in a same-height div, so the wrapper must be sticky. */
-div:has(> .st-key-secnav) {{ position: sticky; top: 0; z-index: 990; }}
+div:has(> .st-key-secnav) {{ position: sticky; top: 0; z-index: 990; background: {BG}; padding-bottom: 8px; }}
 .st-key-secnav {{ background: {BG}; border-bottom: 1px solid {BORDER}; padding: 14px 0 8px 0; }}
 header[data-testid="stHeader"] {{ background: transparent; pointer-events: none; }}
 header[data-testid="stHeader"] * {{ pointer-events: auto; }}
+.secnav {{ background: {BG}; }}
 .secnav a {{ color: {MUTED}; text-decoration: none; font-size: 0.78rem; margin-right: 16px;
   text-transform: uppercase; letter-spacing: .05em; }}
 .secnav a:hover {{ color: {AMBER}; }}
@@ -155,6 +156,42 @@ header[data-testid="stHeader"] * {{ pointer-events: auto; }}
 .skel {{ background: linear-gradient(90deg, {PANEL} 25%, {PANEL_2} 50%, {PANEL} 75%);
   background-size: 200% 100%; animation: skel 1.2s infinite; border-radius: 6px; }}
 @keyframes skel {{ 0% {{ background-position: 200% 0; }} 100% {{ background-position: -200% 0; }} }}
+
+/* ratio dashboard */
+/* Fixed column stacks (pairs chosen so row counts balance): 3 columns wide, 2 on laptops, 1 narrow */
+.rgrid {{ display: grid; gap: 10px; align-items: start; }}
+.rg3 {{ grid-template-columns: repeat(3, minmax(0, 1fr)); }}
+.rg2 {{ grid-template-columns: repeat(2, minmax(0, 1fr)); display: none; }}
+.rcol {{ display: flex; flex-direction: column; gap: 10px; min-width: 0; }}
+@media (max-width: 1299px) {{ .rg3 {{ display: none; }} .rg2 {{ display: grid; }} }}
+@media (max-width: 860px) {{ .rg2 {{ grid-template-columns: 1fr; }} }}
+.rgroup {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: 6px; padding: 10px 14px 6px 14px; }}
+.rrow {{ display: grid; grid-template-columns: minmax(0,1.3fr) minmax(64px,0.8fr) 92px 104px;
+  align-items: center; gap: 8px; padding: 4px 0; border-top: 1px solid {GRID}; }}
+.rrow:first-of-type {{ border-top: none; }}
+.r-lbl {{ color: {MUTED}; font-size: 0.78rem; line-height: 1.25; }}
+.r-val {{ font-family: {FONT_MONO}; font-size: 0.92rem; color: {TEXT}; text-align: right; white-space: nowrap; }}
+.r-note {{ color: {FAINT}; font-size: 0.66rem; display: block; line-height: 1.2; }}
+.r-basis {{ color: {FAINT}; font-size: 0.66rem; display: block; text-align: right; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; }}
+.r-peer {{ text-align: right; line-height: 1.15; }}
+.r-med {{ color: {FAINT}; font-family: {FONT_MONO}; font-size: 0.66rem; display: block; white-space: nowrap; }}
+.spark {{ display: block; }}
+.badge {{ display: inline-block; font-family: {FONT_MONO}; font-size: 0.68rem; padding: 0 6px;
+  border: 1px solid; border-radius: 9px; white-space: nowrap; }}
+
+/* statement tables */
+.stmt-wrap {{ overflow-x: auto; }}
+table.stmt {{ border-collapse: collapse; width: 100%; font-size: 0.78rem; }}
+table.stmt th {{ color: {AMBER}; font-weight: 500; text-align: right; padding: 4px 8px; border-bottom: 1px solid {BORDER};
+  position: sticky; top: 0; background: {PANEL}; white-space: nowrap; }}
+table.stmt th:first-child, table.stmt td:first-child {{ text-align: left; position: sticky; left: 0; background: {PANEL}; }}
+table.stmt td {{ font-family: {FONT_MONO}; text-align: right; padding: 3px 8px; border-bottom: 1px solid {GRID};
+  color: {TEXT}; white-space: nowrap; }}
+table.stmt td:first-child {{ font-family: {FONT_SANS}; color: {MUTED}; }}
+table.stmt tr.key td {{ font-weight: 600; }} table.stmt tr.key td:first-child {{ color: {TEXT}; }}
+table.stmt td.yoy {{ font-size: 0.72rem; }}
+table.stmt th.yoy {{ color: {FAINT}; }}
 
 .footer {{ color: {FAINT}; font-size: 0.75rem; border-top: 1px solid {BORDER}; margin-top: 28px; padding-top: 10px; }}
 div[data-testid="stPlotlyChart"] {{ border: 1px solid {BORDER}; border-radius: 6px; overflow: hidden; }}

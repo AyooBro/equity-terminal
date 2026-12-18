@@ -7,12 +7,13 @@ st.set_page_config(page_title="Equity Research Terminal", page_icon="📈", layo
                    initial_sidebar_state="collapsed")
 
 from core.data import get_profile  # noqa: E402  (set_page_config must run first)
+from core.fundamentals import load_fundamentals  # noqa: E402
 from ui import theme  # noqa: E402
-from ui.sections import footer, header, macro, price, search  # noqa: E402
+from ui.sections import financials, footer, header, macro, price, ratios, search  # noqa: E402
 from ui.widgets import esc, html_block, skeleton  # noqa: E402
 
 # (anchor id, nav label) for sections built so far; extend as phases land.
-SECTIONS = [("overview", "Overview"), ("price", "Price")]
+SECTIONS = [("overview", "Overview"), ("price", "Price"), ("ratios", "Ratios"), ("financials", "Financials")]
 
 
 def _nav() -> None:
@@ -52,6 +53,16 @@ def main() -> None:
     html_block('<div id="overview" class="sec-anchor"></div>')
     header.render(profile)
     price.render(profile)
+
+    fund = None
+    if not profile.is_fund:   # funds: sections explain why ratios/statements are hidden
+        holder = st.empty()
+        holder.markdown(skeleton(420), unsafe_allow_html=True)
+        with st.spinner(f"Loading statements, ratios and peers for {symbol}…"):
+            fund = load_fundamentals(profile)
+        holder.empty()
+    ratios.render(profile, fund)
+    financials.render(profile, fund)
     footer.render(profile.fetched_at)
 
 

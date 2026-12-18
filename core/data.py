@@ -78,11 +78,25 @@ def _yf_info(symbol: str) -> dict[str, Any]:
 
 
 @st.cache_data(ttl=FUNDAMENTALS_TTL_S, show_spinner=False)
-def _profile_cached(symbol: str) -> CompanyProfile | None:
+def _info_cached(symbol: str) -> dict[str, Any]:
+    """Raw Ticker.info (shared by the profile, ratios and peers). Transient errors not cached."""
     res = call_with_retry(_yf_info, symbol, retries=3)
     if not res.ok:
         raise DataUnavailable(res.error)
-    return profile_from_info(symbol, res.value, now=_now())   # None = not found (cached)
+    return dict(res.value or {})
+
+
+def get_info(symbol: str) -> FetchResult[dict[str, Any]]:
+    """Raw Ticker.info dict ({} or a tiny dict for unknown symbols; check is_info_valid)."""
+    try:
+        return FetchResult(value=_info_cached(normalize_symbol(symbol)))
+    except DataUnavailable as exc:
+        return FetchResult(value=None, error=str(exc))
+
+
+@st.cache_data(ttl=FUNDAMENTALS_TTL_S, show_spinner=False)
+def _profile_cached(symbol: str) -> CompanyProfile | None:
+    return profile_from_info(symbol, _info_cached(symbol), now=_now())   # None = not found (cached)
 
 
 def get_profile(symbol: str) -> FetchResult[CompanyProfile]:

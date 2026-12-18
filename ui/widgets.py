@@ -76,3 +76,50 @@ def fmt_time(ts: datetime | None, tz: str | None = None) -> str:
     except Exception:  # noqa: BLE001 - unknown tz name
         local = ts
     return local.strftime("%Y-%m-%d %H:%M %Z")
+
+
+def sparkline(values: list[float | None], width: int = 92, height: int = 26, color: str | None = None,
+              title: str | None = None) -> str:
+    """Tiny inline-SVG trend line (neutral color) with a dot on the latest point.
+
+    Missing points are skipped; fewer than 2 valid points renders an empty placeholder
+    of the same size so tile layouts stay aligned.
+    """
+    pts = [(i, float(v)) for i, v in enumerate(values) if not is_missing(v)]
+    color = color or theme.BLUE
+    t = f"<title>{esc(title)}</title>" if title else ""
+    if len(pts) < 2:
+        return f'<svg class="spark" width="{width}" height="{height}">{t}</svg>'
+    n = max(len(values) - 1, 1)
+    ys = [p[1] for p in pts]
+    lo, hi = min(ys), max(ys)
+    span = (hi - lo) or abs(hi) or 1.0
+    pad = 3
+
+    def xy(i: int, v: float) -> tuple[float, float]:
+        x = pad + (width - 2 * pad) * i / n
+        y = pad + (height - 2 * pad) * (1 - (v - lo) / span) if hi != lo else height / 2
+        return x, y
+
+    coords = [xy(i, v) for i, v in pts]
+    poly = " ".join(f"{x:.1f},{y:.1f}" for x, y in coords)
+    zero = ""
+    if lo < 0 < hi:   # faint zero line when the series crosses zero
+        _, zy = xy(0, 0.0)
+        zero = f'<line x1="{pad}" x2="{width - pad}" y1="{zy:.1f}" y2="{zy:.1f}" stroke="{theme.FAINT}" stroke-width="0.6" stroke-dasharray="2,2"/>'
+    lx, ly = coords[-1]
+    return (f'<svg class="spark" width="{width}" height="{height}" viewBox="0 0 {width} {height}">{t}{zero}'
+            f'<polyline fill="none" stroke="{color}" stroke-width="1.4" points="{poly}"/>'
+            f'<circle cx="{lx:.1f}" cy="{ly:.1f}" r="2" fill="{color}"/></svg>')
+
+
+def badge(text: str, verdict: str | None, title: str | None = None) -> str:
+    """Peer-comparison badge. verdict: 'better' (green ▲), 'worse' (red ▼), else neutral."""
+    if verdict == "better":
+        color, mark = theme.GREEN, theme.UP_ARROW
+    elif verdict == "worse":
+        color, mark = theme.RED, theme.DOWN_ARROW
+    else:
+        color, mark = theme.MUTED, "•"
+    t = f' title="{esc(title)}"' if title else ""
+    return f'<span class="badge" style="color:{color};border-color:{color}"{t}>{mark} {esc(text)}</span>'
