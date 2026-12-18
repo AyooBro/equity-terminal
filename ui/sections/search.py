@@ -8,6 +8,13 @@ from core.normalize import best_match_index, looks_like_symbol, normalize_symbol
 from ui.widgets import esc, html_block
 
 DEFAULT_SYMBOL = "AAPL"
+VIEW_KEY = "view"                       # session key of the Tear sheet / Compare switch (app.py)
+TEAR_SHEET, COMPARE = "Tear sheet", "Compare"
+
+
+def current_symbol() -> str:
+    """The ticker in the URL (?t=), else the default; used when the search bar is not drawn."""
+    return normalize_symbol(st.query_params.get("t", DEFAULT_SYMBOL)) or DEFAULT_SYMBOL
 
 
 def render() -> str | None:

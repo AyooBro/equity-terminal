@@ -4,19 +4,21 @@ from __future__ import annotations
 import streamlit as st
 
 st.set_page_config(page_title="Equity Research Terminal", page_icon="📈", layout="wide",
-                   initial_sidebar_state="collapsed")
+                   initial_sidebar_state="expanded")
 
-from core.data import get_profile  # noqa: E402  (set_page_config must run first)
+from core import watchlist as wl  # noqa: E402  (set_page_config must run first)
+from core.data import get_profile  # noqa: E402
 from core.fundamentals import load_fundamentals  # noqa: E402
+from core.models import CompanyProfile  # noqa: E402
 from ui import theme  # noqa: E402
-from ui.sections import (analyst, earnings, financials, footer, header, macro, news, price, ratios,  # noqa: E402
-                         search, technicals, valuation)
+from ui.sections import (analyst, compare, earnings, financials, footer, header, macro, news, price,  # noqa: E402
+                         ratios, search, summary, technicals, valuation, watchlist)
 from ui.widgets import esc, html_block, skeleton  # noqa: E402
 
-# (anchor id, nav label) for sections built so far; extend as phases land.
-SECTIONS = [("overview", "Overview"), ("price", "Price"), ("ratios", "Ratios"), ("financials", "Financials"),
-            ("valuation", "Valuation"), ("technicals", "Technicals"), ("earnings", "Earnings & Owners"),
-            ("news", "News"), ("analysts", "Analysts")]
+# (anchor id, nav label) in page order.
+SECTIONS = [("overview", "Overview"), ("price", "Price"), ("summary", "Summary"), ("ratios", "Ratios"),
+            ("financials", "Financials"), ("valuation", "Valuation"), ("technicals", "Technicals"),
+            ("earnings", "Earnings & Owners"), ("news", "News"), ("analysts", "Analysts")]
 
 
 def _nav() -> None:
@@ -25,43 +27,58 @@ def _nav() -> None:
         html_block(f'<div class="secnav">{links}</div>')
 
 
-def main() -> None:
-    """Render the single-page tear-sheet."""
-    html_block(theme.APP_CSS)
-    macro.render()
-    symbol = search.render()
-    if not symbol:
-        footer.render(None)
-        return
+def _view() -> str:
+    """Tear sheet / Compare switch, mirrored in the URL (?view=compare) so links are shareable."""
+    if search.VIEW_KEY not in st.session_state:
+        st.session_state[search.VIEW_KEY] = (search.COMPARE if st.query_params.get("view") == "compare"
+                                             else search.TEAR_SHEET)
+    view = st.segmented_control("View", [search.TEAR_SHEET, search.COMPARE], key=search.VIEW_KEY,
+                                label_visibility="collapsed") or search.TEAR_SHEET
+    if view == search.COMPARE:
+        st.query_params["view"] = "compare"
+    elif "view" in st.query_params:
+        del st.query_params["view"]
+    return view
 
-    holder = st.empty()
-    holder.markdown(skeleton(170), unsafe_allow_html=True)
-    with st.spinner(f"Loading {symbol}…"):
-        res = get_profile(symbol)
-    holder.empty()
-    if res.error == "not_found":
+
+def _compare_view() -> None:
+    """Compare mode: the current ticker plus up to three watchlist names (else its peers) as defaults."""
+    sym = search.current_symbol()
+    res = get_profile(sym)
+    profile = res.value if res.ok else None
+    watchlist.render_sidebar(profile)
+    defaults = [sym] + [e["symbol"] for e in st.session_state.get("watchlist", wl.load()) if e["symbol"] != sym]
+    if len(defaults) < 2 and profile is not None and not profile.is_fund:
+        fund = load_fundamentals(profile)            # cached when the tear sheet was just viewed
+        defaults += [p.symbol for p in (fund.peers.peers if fund.peers else [])][:2]
+    compare.render(defaults[:4])
+    footer.render(None)
+
+
+def _error_card(symbol: str, error: str | None) -> None:
+    if error == "not_found":
         html_block(f'<div class="card">Couldn\'t find <b>{esc(symbol)}</b> on Yahoo Finance. '
                    "Check the ticker (non-US listings need a suffix, e.g. <span class='mono'>7203.T</span>, "
                    "<span class='mono'>SHOP.TO</span>) or search by company name.</div>")
-        footer.render(None)
-        return
-    if not res.ok or res.value is None:
+    else:
         html_block(f'<div class="card">Yahoo Finance is not responding for <b>{esc(symbol)}</b> '
-                   f'({esc(res.error)}). Wait a moment and press Enter again.</div>')
-        footer.render(None)
-        return
+                   f'({esc(error)}). Wait a moment and press Enter again.</div>')
 
-    profile = res.value
+
+def _tear_sheet(profile: CompanyProfile) -> None:
+    """All tear-sheet sections; the summary slot is filled last, when every input is a cache hit."""
     _nav()
     html_block('<div id="overview" class="sec-anchor"></div>')
     header.render(profile)
     price.render(profile)
+    summary_slot = st.empty()        # placeholder: skeleton now, summary once the other sections are cached
+    summary_slot.markdown(skeleton(160), unsafe_allow_html=True)
 
     fund = None
     if not profile.is_fund:   # funds: sections explain why ratios/statements are hidden
         holder = st.empty()
         holder.markdown(skeleton(420), unsafe_allow_html=True)
-        with st.spinner(f"Loading statements, ratios and peers for {symbol}…"):
+        with st.spinner(f"Loading statements, ratios and peers for {profile.symbol}…"):
             fund = load_fundamentals(profile)
         holder.empty()
     ratios.render(profile, fund)
@@ -71,7 +88,36 @@ def main() -> None:
     earnings.render(profile)
     news.render(profile)
     analyst.render(profile)
+    with summary_slot.container():
+        summary.render(profile, fund)
     footer.render(profile.fetched_at)
+
+
+def main() -> None:
+    """Render the terminal: macro bar, view switch, then the tear-sheet or compare mode."""
+    html_block(theme.APP_CSS)
+    macro.render()
+    if _view() == search.COMPARE:
+        _compare_view()
+        return
+    symbol = search.render()
+    if not symbol:
+        watchlist.render_sidebar(None)
+        footer.render(None)
+        return
+
+    holder = st.empty()
+    holder.markdown(skeleton(170), unsafe_allow_html=True)
+    with st.spinner(f"Loading {symbol}…"):
+        res = get_profile(symbol)
+    holder.empty()
+    if not res.ok or res.value is None:
+        watchlist.render_sidebar(None)
+        _error_card(symbol, res.error)
+        footer.render(None)
+        return
+    watchlist.render_sidebar(res.value)
+    _tear_sheet(res.value)
 
 
 main()
