@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from core.fmt import currency_symbol, fmt_big, fmt_num, fmt_price
+from core.ratio_context import quote_major
 from core.models import CompanyProfile
 from ui.widgets import change_span, esc, fmt_time, html_block, kv, range_bar
 
@@ -34,7 +35,7 @@ def render(p: CompanyProfile) -> None:
     size_label, size_value, size_tip = (
         ("Net assets", p.net_assets, "Fund total net assets (Yahoo totalAssets)") if p.is_fund
         else ("Market cap", p.market_cap, "Shares outstanding × price (Yahoo marketCap)"))
-    sym = currency_symbol(cur)
+    sym = currency_symbol(quote_major(cur)[0])   # Yahoo marketCap / net assets are in the major unit (GBP, not GBp)
     day_range = (f"{fmt_num(p.day_low)}–{fmt_num(p.day_high)}"
                  if p.day_low and p.day_high else "N/A")
     left = (

@@ -181,3 +181,17 @@ def get_peers(symbol: str, name: str | None, industry_key: str | None, sector_ke
         return FetchResult(value=_peers_cached(normalize_symbol(symbol), name, industry_key, sector_key, cap, limit))
     except DataUnavailable as exc:
         return FetchResult(value=None, error=str(exc))
+
+
+def get_peer_snapshot(symbol: str) -> FetchResult[PeerSnapshot]:
+    """PeerSnapshot for a manually added peer; value None (no error) when it is not an operating company."""
+    sym = normalize_symbol(symbol)
+    if not sym:
+        return FetchResult(value=None, error="empty symbol")
+    try:
+        info = _info_cached(sym)
+    except DataUnavailable as exc:
+        return FetchResult(value=None, error=str(exc))
+    if not is_info_valid(info):
+        return FetchResult(value=None, error="not_found")
+    return FetchResult(value=snapshot_from_info(sym, info))

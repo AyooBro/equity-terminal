@@ -163,3 +163,14 @@ def get_macro() -> FetchResult[tuple[list[MacroQuote], datetime]]:
         return FetchResult(value=_macro_cached())
     except DataUnavailable as exc:
         return FetchResult(value=None, error=str(exc))
+
+
+def get_risk_free() -> FetchResult[float]:
+    """Current US 10-year Treasury yield as a fraction (^TNX is quoted in percent), from the macro cache."""
+    res = get_macro()
+    if not res.ok or res.value is None:
+        return FetchResult(value=None, error=res.error or "macro data unavailable")
+    tnx = next((q for q in res.value[0] if q.key == "tnx"), None)
+    if tnx is None or tnx.last is None:
+        return FetchResult(value=None, error=(tnx.error if tnx else None) or "^TNX unavailable")
+    return FetchResult(value=float(tnx.last) / 100.0)

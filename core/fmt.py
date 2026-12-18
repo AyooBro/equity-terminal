@@ -9,6 +9,7 @@ _CURRENCY_SYMBOLS = {
     "USD": "$", "EUR": "€", "GBP": "£", "JPY": "¥", "CNY": "¥", "INR": "₹",
     "KRW": "₩", "CHF": "CHF ", "CAD": "C$", "AUD": "A$", "HKD": "HK$", "ILS": "₪",
 }
+_SUBUNIT_CODES = {"GBp": "GBp", "GBX": "GBp", "ILA": "ILA", "ZAc": "ZAc"}
 
 
 def is_missing(value: object) -> bool:
@@ -26,6 +27,8 @@ def currency_symbol(currency: str | None) -> str:
     """Symbol for a currency code; falls back to the code plus a space."""
     if not currency:
         return ""
+    if currency in _SUBUNIT_CODES:   # pence / agorot / cents quotes: never show the major-unit symbol
+        return f"{_SUBUNIT_CODES[currency]} "
     return _CURRENCY_SYMBOLS.get(currency.upper(), f"{currency.upper()} ")
 
 

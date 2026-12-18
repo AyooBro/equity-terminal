@@ -47,11 +47,17 @@ ROWS: dict[str, tuple[str, ...]] = {
     "long_term_debt": ("Long Term Debt",),
     "current_debt": ("Current Debt",),
     "net_debt": ("Net Debt",),
+    "current_debt_lease": ("Current Debt And Capital Lease Obligation", "Current Debt"),
+    "minority": ("Minority Interest",),
+    "preferred": ("Preferred Stock",),
+    "equity_investments": ("Long Term Equity Investment",),   # equity-method stakes (income outside EBIT)
     "equity": ("Stockholders Equity", "Common Stock Equity"),
     "invested_capital": ("Invested Capital",),
     # cash flow
     "cfo": ("Operating Cash Flow", "Cash Flow From Continuing Operating Activities"),
     "capex": ("Capital Expenditure",),
+    "change_wc": ("Change In Working Capital",),          # cash-flow sign: negative = cash used
+    "cf_d_and_a": ("Depreciation And Amortization", "Depreciation Amortization Depletion"),
     "fcf": ("Free Cash Flow",),
     "cfi": ("Investing Cash Flow", "Cash Flow From Continuing Investing Activities"),
     "cff": ("Financing Cash Flow", "Cash Flow From Continuing Financing Activities"),

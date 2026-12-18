@@ -192,6 +192,18 @@ table.stmt td:first-child {{ font-family: {FONT_SANS}; color: {MUTED}; }}
 table.stmt tr.key td {{ font-weight: 600; }} table.stmt tr.key td:first-child {{ color: {TEXT}; }}
 table.stmt td.yoy {{ font-size: 0.72rem; }}
 table.stmt th.yoy {{ color: {FAINT}; }}
+div.vt table.stmt td:first-child, table.stmt td.txt {{ white-space: normal; }}
+table.stmt td.txt {{ text-align: left; font-family: {FONT_SANS}; color: {MUTED}; min-width: 160px; }}
+table.stmt tr.tgt td {{ background: {PANEL_2}; color: {TEXT}; font-weight: 600; }}
+table.stmt tr.tgt td:first-child {{ box-shadow: inset 3px 0 0 {BLUE}; color: {TEXT}; }}
+table.stmt tr.stat td {{ color: {AMBER}; border-top: 1px solid {BORDER}; }}
+
+.vkpi {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin: 6px 0 10px; }}
+.vkpi .kv {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: 6px; padding: 8px 12px; }}
+.vgrid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 10px; margin: 6px 0; }}
+.sub-h {{ color: {AMBER}; font-size: 0.95rem; font-weight: 600; margin: 18px 0 4px; letter-spacing: .02em; }}
+.warn {{ border: 1px solid {AMBER}; border-left-width: 3px; border-radius: 6px; padding: 8px 12px; color: {TEXT};
+         font-size: 0.82rem; margin: 6px 0; }}
 
 .footer {{ color: {FAINT}; font-size: 0.75rem; border-top: 1px solid {BORDER}; margin-top: 28px; padding-top: 10px; }}
 div[data-testid="stPlotlyChart"] {{ border: 1px solid {BORDER}; border-radius: 6px; overflow: hidden; }}

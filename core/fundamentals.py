@@ -17,6 +17,8 @@ from core.peers import PeerSet, yahoo_metrics
 from core.ratio_context import RatioContext, build_context, quote_major
 from core.ratios_extra import attach_peers, compute_ratios
 
+PEER_LIMIT = 8   # spec: 5–8 auto-selected peers (comps and ratio badges share the set)
+
 
 @dataclass
 class Fundamentals:
@@ -27,6 +29,7 @@ class Fundamentals:
     ratios: list[Ratio] = field(default_factory=list)
     peers: PeerSet | None = None
     errors: list[str] = field(default_factory=list)
+    info: dict = field(default_factory=dict)      # raw Ticker.info (beta, analyst targets, forward P/E)
 
 
 def subject_cap_usd(profile: CompanyProfile, ctx: RatioContext | None) -> float | None:
@@ -67,10 +70,10 @@ def load_fundamentals(profile: CompanyProfile, with_peers: bool = True) -> Funda
     peers = None
     if with_peers:
         peer_res = get_peers(profile.symbol, profile.name, info.get("industryKey"), info.get("sectorKey"),
-                             subject_cap_usd(profile, ctx))
+                             subject_cap_usd(profile, ctx), limit=PEER_LIMIT)
         if peer_res.ok and peer_res.value is not None:
             peers = peer_res.value
             attach_peers(ratios, yahoo_metrics(info), peers.peers)
         else:
             errors.append(f"peers: {peer_res.error}")
-    return Fundamentals(fin, ctx, ratios, peers, errors)
+    return Fundamentals(fin, ctx, ratios, peers, errors, info)

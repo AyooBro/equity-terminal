@@ -3,7 +3,7 @@
 ## Phases
 - [x] **Phase 1 — Skeleton + data layer** (2026-12-18): structure, theme, dark config, ticker search (name or symbol, dropdown, friendly not-found), cached + retried yfinance access, macro bar, header card, price chart (candles/line, volume, 1D…Max, SMA 50/200, vs S&P 500 rebased), sticky section nav, footer with disclaimer. 123 offline tests pass.
 - [x] **Phase 2 — Ratios + financials** (2026-12-18): ratio engine (28 ratios, 6 groups, TTM/latest-BS basis, formulas on hover, FY sparklines, peer-median badges), peer selection, financials section (revenue/net income/FCF growth bars, margins, capital-structure + cash-flow donuts, cash bridge, full statements annual/quarterly with YoY/QoQ). Verifier: 102/102 hand-calculated values match (AAPL, KO, JPM). 252 offline tests pass.
-- [ ] Phase 3 — Valuation: DCF, comps, football field (spec 5, 6, 4.7, 9)
+- [x] **Phase 3 — Valuation** (2026-12-18): FCFF DCF engine (5-yr projection, Gordon TV + exit-multiple cross-check, WACC build-up, Bear/Base/Bull, editable drivers, verdict with ±15% margin of safety), DCF bridge, projected FCF bars, WACC×g and growth×margin heatmaps, FCFF derivation + WACC + projection tables, default provenance, limitations note; comps (editable peers, table with median/mean, 6 multiple bar charts, implied prices per method with exclusions); football field. Verifier re-derived KO's full DCF independently: no mismatch > 0.06%. 372 offline tests pass.
 - [ ] Phase 4 — Technicals, earnings/insiders/institutions, news, analyst consensus (spec 4.8–4.11, 9)
 - [ ] Phase 5 — Summary (both modes), watchlist, compare mode (spec 7, 8, 9)
 - [ ] Phase 6 — Polish, README, deploy prep (spec 11)
@@ -36,7 +36,22 @@
 - Charts: growth bars green = up vs prior period, red = down or a loss (negative bars always red, labelled "loss/negative · narrower/wider", "turned negative/positive"); label text takes the bar color so ▲/▼ never sit on grey. Statement tables color only headline rows (`GROWTH_ROWS`); others show grey +/− without arrows. Quarterly tables show QoQ (Yahoo has only ~5 quarters).
 - Ratio cards: fixed stacks balanced by row count (3 columns ≥1300 px, 2 on laptops, 1 narrow).
 
+## Decisions (Phase 3)
+- DCF = FCFF: operating income (not Yahoo "EBIT", which ≈ pretax + interest) × (1 − t) + D&A − capex + cash-flow "Change In Working Capital". Base year = TTM. End-of-year discounting; tax only on positive EBIT; terminal FCFF uses capex ≥ D&A (steady state).
+- Defaults: year-1 growth = 3-yr FY revenue CAGR clamped −10…30%, linear taper to terminal growth by year 6; year-5 margin = mean of last 3 FY + TTM operating margins (TTM counted only when it is a real TTM), path linear from today's margin; capex/D&A % = same averaging; NWC % = operating working capital ÷ revenue applied to added revenue. Clamps in `dcf.CLAMPS`.
+- WACC: rf = live ^TNX (fallback 4.25%), ERP 5%, Yahoo beta clamped 0.6–2.0 (BP.L beta is negative, KO 0.26), Kd = interest ÷ average total debt clamped 2–15% (none → rf + 1.5pp), tax = effective TTM clamped 10–35% (else 21%), weights = market cap and total debt (incl. leases). WACC clamped 4–20% and ≥ g + 1pp. Terminal g default 2.5%, capped at rf − 0.5pp (inputs, heatmap columns and the football DCF range respect the cap).
+- Equity = EV − (total debt − cash & STI) − minority − preferred + equity-method investments ("Long Term Equity Investment": KO's bottler stakes earn outside operating income). Per share = price × equity ÷ market cap (works for ADRs, class shares, GBp).
+- Scenarios shift growth ±max(3pp, 25% of g1), year-5 margin ±max(2pp, 15%), WACC ∓1pp, g ±0.5pp. Each scenario keeps its own edits (keys per ticker+scenario+reset counter).
+- Exit multiple for the cross-check = peer-median EV/EBITDA clamped 4–30x, else own.
+- Comps: target multiples from statements (same as the ratio cards), peers from Yahoo info; peer multiples < 0.1x and margins of exactly 0.0 are Yahoo placeholders → dropped. Implied price uses peer 25th/50th/75th percentiles (need ≥ 3). Forward P/E method excluded when quote ≠ statement currency. Peers: up to 8 auto (PEER_LIMIT, shared with ratio badges), editable multiselect (max 10, typed tickers normalized/deduped).
+- Football field: DCF (WACC ±1pp × g ±0.5pp), comps P/E, EV/EBITDA, P/S (banks: P/E, P/B, P/S), analyst low–high with mean, 52-week range; bars neutral, midpoint upside ▲/▼ green/red.
+- Banks/insurers: DCF replaced by a warning (no operating income → model can't run anyway). Funds: section explains why there is no valuation.
+- Sub-unit quotes now print as "GBp 545.50" everywhere (was "£545.50"); market caps keep the major unit.
+
 ## Known issues / notes
+- DCF defaults are mechanical: AAPL's base case gives ~$135 vs $329 (WACC 10.3%, growth 7.7%→3.5%); BP.L gives ~3× the price (low clamped beta → WACC 6.5%). The UI flags > 75% TV share and > 100% gap to market. These are model outputs, not bugs.
+- Comps peers are US-listed (BP.L vs XOM/CVX/NFG), so cross-border multiples are not like-for-like; Yahoo's own BP EV/EBITDA is ~2.7x vs peers ~7x, hence large implied upside.
+- Yahoo data quirks seen: SKHY P/S ≈ 0 (dropped), ANT net margin 0.0 (dropped), TSM Kd floors at 2%.
 - 52-week high/low in the header come from Yahoo `info` (unadjusted) while chart OHLC is dividend-adjusted, so they can differ slightly.
 - Intraday tick labels under rangebreaks sometimes land on a non-trading date label (cosmetic).
 - Tokyo lunch break (11:30–12:30) is not hidden on intraday charts.
@@ -47,4 +62,4 @@
 - No "recent IPO" example verified live (KLAR/FIG/CRWV are now >1 yr old); short-history path verified with KLAR.
 
 ## Next step
-Start Phase 3: read `CLAUDE.md`, this file, spec sections 5, 6, 4.7, 9. Reuse `core/fundamentals.load_fundamentals` (RatioContext has TTM flows, EV, mcap in the financial currency, tax rate inputs, FCF helpers in `core/ratios.py`) and `core.data_fin.get_peers` (PeerSet of PeerSnapshot with Yahoo metrics) for comps. Build `core/dcf.py` as pure functions with unit tests first; hide DCF for funds and warn for banks (`profile.is_financial`). Add "valuation" to `SECTIONS` in app.py.
+Start Phase 4: read `CLAUDE.md`, this file, spec sections 4.8–4.11 and 9. Build technicals/risk (RSI, MACD, Bollinger, volume trend, beta, volatility, max drawdown, Sharpe; `core/technicals.py` has only SMA so far), earnings/insiders/institutions, news with sentiment, analyst consensus. Reuse `data.get_history` (cached daily max history) and `data.BENCHMARK`; analyst target fields are already in `Fundamentals.info` (targetLow/Mean/High, numberOfAnalystOpinions, recommendationKey). Add sections to `SECTIONS` in app.py. Verifier subagent checks RSI, MACD, beta, drawdown.

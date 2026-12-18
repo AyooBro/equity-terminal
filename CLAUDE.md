@@ -16,7 +16,8 @@ Python 3.12 venv in `.venv/`, Streamlit 1.68, pandas 3.1, numpy 2.5, Plotly 7.2,
 - `app.py` layout only: macro bar → search → sticky nav → sections → footer. `SECTIONS` list drives the nav.
 - `core/` pure logic, no UI: `fetch.py` (retry/backoff/timeout → FetchResult), `data.py` + `data_fin.py` (ONLY places that import yfinance; st.cache_data; data_fin = statements, dividends, unadjusted closes, FX, peers), `normalize.py` (raw → models), `models.py` (dataclasses incl. Financials, Ratio), `prices.py`, `technicals.py`, `fmt.py` (1.2B / 12.4% / N/A).
 - Ratios: `statements.py` (clean frames oldest→newest, `row(df, key)` aliases, TTM sum, CAGR, YoY tables) → `ratio_context.py` (TTM/latest-BS/averages, FX + GBp, ADR share factor, FY market caps) → `ratios.py` (valuation/profitability/health/efficiency) + `ratios_extra.py` (growth, dividends, `attach_peers`) ; `peers.py` (Yahoo-basis peer metrics, median, verdict); `fundamentals.py` (`load_fundamentals(profile)` orchestrates all of it); `trends.py` (FY+TTM trend frame, cash bridge).
-- `ui/`: `theme.py` (palette, Plotly template "terminal", APP_CSS), `charts.py` (price figure), `fin_charts.py` (growth bars, margins, donut, waterfall), `stmt_table.py`, `widgets.py` (HTML snippets, sparkline, badge), `sections/*.py` (one `render()` per tear-sheet section).
+- Valuation: `dcf.py` (pure FCFF math, WACC, scenarios, sensitivity grids; constants/clamps at top) ← `dcf_inputs.py` (`build_setup(ctx, info, rf)`: defaults + provenance + FCFF derivation) ; `comps.py` (peer stats, implied prices) ; `football.py` (ranges) ; `valuation.py` (glue: subject metrics, exit multiple, DCF range). `data.get_risk_free()` (^TNX from the macro cache), `data_fin.get_peer_snapshot()` (manually added peers).
+- `ui/`: `theme.py` (palette, Plotly template "terminal", APP_CSS), `charts.py` (price figure), `fin_charts.py` (growth bars, margins, donut, waterfall), `stmt_table.py`, `val_charts.py` (bridge, FCF bars, heatmap, comps bars, football field), `dcf_tables.py`, `widgets.py` (HTML snippets, sparkline, badge), `sections/*.py` (one `render()` per tear-sheet section).
 - `tests/` pytest, fixtures are hand-built dicts/DataFrames shaped like real yfinance output.
 
 ## Conventions
@@ -25,7 +26,7 @@ Python 3.12 venv in `.venv/`, Streamlit 1.68, pandas 3.1, numpy 2.5, Plotly 7.2,
 - Percentages are stored as fractions (0.012) and formatted at the edge with `fmt_pct`.
 - Missing value = `None` → UI shows "N/A" + a small `.faint` note. Never crash on a missing field.
 - Every chart: title, axis units, one-line takeaway via `widgets.caption()`. Derived numbers get a hover `title=` with the formula/source.
-- Currency shown wherever a price appears (`fmt_price(v, currency)`); funds use net assets instead of market cap.
+- Currency shown wherever a price appears (`fmt_price(v, currency)`; sub-units print as "GBp 545.50"); market caps use the major unit (`quote_major`). Funds use net assets instead of market cap.
 - Files under ~300 lines; type hints + docstrings on core functions.
 - Ratios: computed from statements (TTM flows, latest BS, avg of latest + year-ago BS), never Yahoo's; valuation = market cap ÷ statement totals in the financial currency. n/m (negative base) → value None + note. Banks/insurers → `NM_BANK` note.
 - Peer badges: subject value vs median of ≥3 peers' Yahoo `info` metrics (`peers.yahoo_metrics`); growth compares Yahoo MRQ for both (`peer_basis="yahoo"`); `"none"` = median shown, no verdict. Within ±5% = in line.
@@ -42,4 +43,7 @@ Python 3.12 venv in `.venv/`, Streamlit 1.68, pandas 3.1, numpy 2.5, Plotly 7.2,
 - Plotly ignores tz offsets: plot exchange-local naive times (`charts._local_naive`) and hide gaps with rangebreaks.
 - Selectbox keyed by query (`pick::<query>`) so a new search resets the choice.
 - Expanders lose their open state if the label changes: keep labels constant (put toggled info inside).
+- Number inputs: round min/max to the display grid and clamp the default into them, or Streamlit raises.
+- Resetting inputs: put a counter in the widget keys and bump it in an `on_click` callback (deleting keys does not refresh the browser).
+- Valuation is one `@st.fragment`: edits rerun only that section.
 - Ratio cards use CSS columns (`.rgrid`, `break-inside: avoid`) so cards of different heights pack without gaps.

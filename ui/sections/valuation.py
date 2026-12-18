@@ -1,0 +1,80 @@
+"""Section 7: valuation — DCF, comps and the football field (one fragment, so edits rerun only this section)."""
+from __future__ import annotations
+
+import streamlit as st
+
+from core import dcf, football, valuation
+from core.data import get_risk_free
+from core.dcf_inputs import build_setup
+from core.fmt import fmt_price
+from core.fundamentals import Fundamentals
+from core.models import CompanyProfile
+from ui import val_charts
+from ui.sections.comps_ui import render_comps
+from ui.sections.dcf_ui import render_dcf
+from ui.widgets import caption, esc, html_block, section_header
+
+_CFG = {"displayModeBar": False}
+
+
+def render(profile: CompanyProfile, fund: Fundamentals | None) -> None:
+    """Valuation section (or an explanation when it does not apply)."""
+    section_header("valuation", "Valuation")
+    if profile.is_fund:
+        html_block('<div class="card muted">DCF and comparable-company valuation do not apply to '
+                   f'{esc(profile.quote_type)}s: a fund\'s value is the market value of its holdings (net asset '
+                   "value), not discounted cash flows of its own.</div>")
+        return
+    if fund is None or fund.ctx is None or fund.ctx.mcap is None:
+        why = "; ".join(fund.errors) if fund and fund.errors else "no statement or market-cap data"
+        html_block(f'<div class="card muted">Valuation unavailable for {esc(profile.symbol)} ({esc(why)}).</div>')
+        return
+    rf = get_risk_free()
+    _body(profile, fund, rf.value)
+
+
+@st.fragment
+def _body(profile: CompanyProfile, fund: Fundamentals, rf: float | None) -> None:
+    ctx, sym = fund.ctx, profile.symbol
+    auto = fund.peers.peers if fund.peers else []
+    em, em_src = valuation.exit_multiple(auto, fund.ratios)
+    setup = build_setup(ctx, fund.info, rf, em, em_src)
+
+    html_block('<div class="sub-h">Discounted cash flow (free cash flow to the firm)</div>')
+    if profile.is_financial:
+        html_block('<div class="warn">⚠ Banks and insurers: free cash flow to the firm is not meaningful (debt and '
+                   "deposits are raw material, not financing), so a DCF of FCFF is unreliable. Lean on P/E and P/B "
+                   "comps below.</div>")
+    a = render_dcf(profile, setup, ctx.mcap, ctx.fin_ccy)
+
+    html_block('<div class="sub-h">Comparable companies</div>')
+    subject = valuation.subject_metrics(ctx, fund.info, profile.price, profile.is_financial)
+    implied = render_comps(profile, auto, fund.peers.source if fund.peers else "peers unavailable",
+                           valuation.subject_values(fund.ratios, fund.info), subject)
+
+    html_block('<div class="sub-h">Football field</div>')
+    rng = valuation.dcf_range(a, ctx.mcap, profile.price, dcf.max_terminal_growth(setup.rf)) if a is not None else None
+    bars = football.build(rng, implied, fund.info, profile.low_52w, profile.high_52w,
+                          is_financial=profile.is_financial)
+    if not bars:
+        html_block('<div class="card muted">No valuation ranges available.</div>')
+        return
+    st.plotly_chart(val_charts.football_field(bars, price=profile.price, currency=profile.currency,
+                                              title=f"{sym} · Fair-value ranges vs current price ({profile.currency})"),
+                    width="stretch", config=_CFG)
+    caption(_ff_caption(bars, profile.price, profile.currency))
+
+
+def _ff_caption(bars: list[football.Bar], price: float | None, ccy: str | None) -> str:
+    """Where the price sits relative to the valuation midpoints."""
+    mids = [b for b in bars if b.mid is not None]
+    if not price or not mids:
+        return "Bars show low–high fair-value ranges; the dashed line is today's price."
+    above = [b.label for b in mids if b.mid > price]
+    below = [b.label for b in mids if b.mid <= price]
+    if not below:
+        return f"Every method's midpoint is above today's {fmt_price(price, ccy)}: the range points to upside."
+    if not above:
+        return f"Every method's midpoint is below today's {fmt_price(price, ccy)}: the range points to downside."
+    return (f"Midpoints above today's {fmt_price(price, ccy)}: {', '.join(above)}; at or below: {', '.join(below)}. "
+            "Bars show low–high ranges, ticks the midpoints.")

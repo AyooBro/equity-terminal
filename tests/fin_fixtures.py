@@ -121,3 +121,14 @@ def base_fin(**over) -> Financials:
 
 def by_key(ratios) -> dict:
     return {r.key: r for r in ratios}
+
+
+def snap(sym: str, cap: float | None = 10e9, name: str | None = None, **metrics: float | None):
+    """PeerSnapshot with Yahoo-basis metrics given as keyword args (pe=12.0, ev_ebitda=9.5, ...)."""
+    from core.peers import PeerSnapshot
+    return PeerSnapshot(symbol=sym, name=name or sym, market_cap=cap, currency="USD", metrics=dict(metrics))
+
+
+def peers_with(key: str, values: list[float | None]) -> list:
+    """One peer per value of a single metric (P1, P2, ...), descending market cap."""
+    return [snap(f"P{i + 1}", cap=(len(values) - i) * 1e9, **{key: v}) for i, v in enumerate(values)]

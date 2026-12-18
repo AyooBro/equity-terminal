@@ -9,11 +9,12 @@ st.set_page_config(page_title="Equity Research Terminal", page_icon="📈", layo
 from core.data import get_profile  # noqa: E402  (set_page_config must run first)
 from core.fundamentals import load_fundamentals  # noqa: E402
 from ui import theme  # noqa: E402
-from ui.sections import financials, footer, header, macro, price, ratios, search  # noqa: E402
+from ui.sections import financials, footer, header, macro, price, ratios, search, valuation  # noqa: E402
 from ui.widgets import esc, html_block, skeleton  # noqa: E402
 
 # (anchor id, nav label) for sections built so far; extend as phases land.
-SECTIONS = [("overview", "Overview"), ("price", "Price"), ("ratios", "Ratios"), ("financials", "Financials")]
+SECTIONS = [("overview", "Overview"), ("price", "Price"), ("ratios", "Ratios"), ("financials", "Financials"),
+            ("valuation", "Valuation")]
 
 
 def _nav() -> None:
@@ -63,6 +64,7 @@ def main() -> None:
         holder.empty()
     ratios.render(profile, fund)
     financials.render(profile, fund)
+    valuation.render(profile, fund)
     footer.render(profile.fetched_at)
 
 
