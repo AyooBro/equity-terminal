@@ -16,7 +16,6 @@ Inputs come from core/dcf_inputs.py; every function here is deterministic and un
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import Callable, Sequence
 
 YEARS = 5
 DEFAULT_ERP = 0.05                 # equity risk premium
@@ -94,6 +93,7 @@ class Year:
 
     @property
     def ebitda(self) -> float:
+        """EBIT + D&A for the projected year."""
         return self.ebit + self.da
 
 
@@ -197,8 +197,17 @@ def run(a: Assumptions) -> Result:
             res.exit_equity = res.exit_ev - a.net_debt - a.minority + a.non_operating
             res.exit_implied_growth = growth_from_tv(exit_tv, fcff_t, a.wacc)
     if equity <= 0:
-        res.warnings.append("Equity value is negative (debt exceeds the value of the cash flows).")
+        res.warnings.append(negative_equity_reason(a, ev))
     return res
+
+
+def negative_equity_reason(a: Assumptions, ev: float) -> str:
+    """Why equity came out ≤ 0, from the actual cause: a negative enterprise value or claims above it."""
+    if ev <= 0:
+        cash = " Net cash does not offset it." if a.net_debt < 0 else ""
+        return ("Equity value is negative because the enterprise value is negative: the projected free cash "
+                f"flows (incl. the terminal value) are worth less than nothing at these drivers.{cash}")
+    return "Equity value is negative: net debt and other claims exceed the enterprise value."
 
 
 def per_share(equity: float | None, market_cap: float | None, price: float | None) -> float | None:
@@ -260,7 +269,7 @@ def max_terminal_growth(rf: float) -> float:
     return rf - TG_BELOW_RF
 
 
-# ------------------------------------------------------------------ scenarios & sensitivity
+# ------------------------------------------------------------------ scenarios (sensitivity grids: core/dcf_grid.py)
 def scenario(base: Assumptions, name: str, rf: float) -> Assumptions:
     """Bear/Bull: shift growth, target margin, WACC and terminal growth around the base case."""
     p = SCENARIOS.get(name, SCENARIOS["Base"])
@@ -273,33 +282,3 @@ def scenario(base: Assumptions, name: str, rf: float) -> Assumptions:
     wacc = max(base.wacc - s * p["wacc"], tg + MIN_WACC_SPREAD)
     return replace(base, growth=tuple(g + s * g_shift for g in base.growth),
                    target_margin=base.target_margin + s * m_shift, wacc=wacc, terminal_growth=tg)
-
-
-def grid(base: Assumptions, rows: Sequence[float], cols: Sequence[float],
-         apply: Callable[[Assumptions, float, float], Assumptions]) -> list[list[float | None]]:
-    """Equity value for every (row, col) pair; None where the model cannot run."""
-    out = []
-    for r in rows:
-        line = []
-        for c in cols:
-            res = run(apply(base, r, c))
-            line.append(res.equity if res.error is None else None)
-        out.append(line)
-    return out
-
-
-def wacc_tg_grid(base: Assumptions, waccs: Sequence[float], tgs: Sequence[float]) -> list[list[float | None]]:
-    """Rows = WACC, columns = terminal growth."""
-    return grid(base, waccs, tgs, lambda a, w, g: replace(a, wacc=w, terminal_growth=g))
-
-
-def growth_margin_grid(base: Assumptions, shifts: Sequence[float],
-                       margins: Sequence[float]) -> list[list[float | None]]:
-    """Rows = shift added to every year's revenue growth, columns = target operating margin."""
-    return grid(base, shifts, margins,
-                lambda a, s, m: replace(a, growth=tuple(g + s for g in a.growth), target_margin=m))
-
-
-def steps(center: float, step: float, n: int = 2) -> list[float]:
-    """[center − n·step, …, center, …, center + n·step] (rounded to avoid float noise)."""
-    return [round(center + step * i, 6) for i in range(-n, n + 1)]

@@ -51,7 +51,7 @@
 
 ## Peers
 - `yf.Industry(info["industryKey"]).top_companies`: index symbol, cols name/rating/market weight; includes the ticker itself; US-listed only; can be micro-caps (consumer-electronics: SONO, TBCH, FXHO). `yf.Sector(key).top_companies`: 50 rows, used as top-up.
-- Bad key: prints a 404, returns None (no exception). Sequential `.info` calls are faster than threaded (rate limiting).
+- Bad key: prints a 404, returns None (no exception). Threaded `.info` calls used to be slower than sequential ones; the cause was each thread's curl handle resolving DNS at the same time (2-8 s stalls on Windows), not rate limiting. The shared CurlShare session (`core.data.yf_session`, DNS + TLS cache) removes it, so parallel fetches are fine.
 - Ticker.dividends: split-adjusted, tz-aware; empty object-dtype Series when none.
 
 # Phase 4 — earnings, ownership, news, analysts (data-explorer, 2026-12-18)
@@ -67,7 +67,7 @@ Fetched in `core/data_events.py` (raw bundles). ETF/index/bad ticker → `{}`, `
 - `major_holders` (4,1) col `Value`: insidersPercentHeld / institutionsPercentHeld / institutionsFloatPercentHeld (fractions), institutionsCount (float).
 - `institutional_holders` / `mutualfund_holders` ≤10 rows: Date Reported, Holder, pctHeld (fraction), Shares, Value (= Shares × last price in QUOTE currency, GBp for BP.L), pctChange. Non-US institutional lists are junk (BP.L 3 rows, 7203.T pct 0).
 - `insider_transactions` ≤150 rows newest first; column order varies (select by name); Shares always positive; `Transaction` and `URL` always ''. Direction only from `Text`: "Sale at price…", "Sold…", "Bought…", "Purchase at price…", "Buy Back…", "Stock Award(Grant)…", "Stock Gift…", "Conversion of Exercise…", "Exercise of Option…"; '' on ~28% of rows (Value NaN exactly then). BP.L Text prices don't match the GBp quote (value unreliable); 7203.T rows stale.
-- `insider_purchases` uses nullable dtypes (pd.NA) and is empty/zero for non-US.
+- `insider_purchases` uses nullable dtypes (pd.NA) and is empty/zero for non-US (not fetched by the app).
 
 ## News
 - `get_news(count, tab="news")` → list of `{'id','content':{title, summary, pubDate ISO 'Z', provider.displayName, clickThroughUrl|None, canonicalUrl, contentType STORY|VIDEO}}`. NOT sorted (pinned old item first). Non-US tickers get the parent's English news; funds/indices get news; bad ticker [].

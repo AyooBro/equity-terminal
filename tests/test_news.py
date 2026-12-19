@@ -165,3 +165,38 @@ def test_relevance_marks_off_topic_items():
     assert all(i.relevant for i in parse_news(raw))                       # no subject: everything counts
     bp = parse_news([_item("b", "Yields up 5 bp on the day", "2026-12-18T07:00:00Z")], ("BP",), ("BP.L",))
     assert bp[0].relevant is False                                      # "bp" (basis points) is not BP
+
+
+# ---- review fixes (Phase 6): misfires seen live on JPM, 7203.T, MSFT, NVDA, CBRS
+@pytest.mark.parametrize("title,summary,label", [
+    ("JPMorgan Chase (JPM) Adds Paul Ryan To Board Risk Committee",
+     "JPMorgan Chase (NYSE:JPM) appointed former U.S. House Speaker Paul Ryan to its board of directors and Risk "
+     "Committee.", "neutral"),                                     # 'risk committee' is a noun phrase
+    ("Toyota Stock and Other Japanese Exporters in Focus as a Weak Yen Lifts Earnings",
+     "The yen stays weak, quietly reshaping the risk and reward profile of export-heavy giants.", "positive"),
+    ("Prediction: Microsoft\u2019s AI Business Could Become a Major Earnings Driver by 2027",
+     "The stock keeps sliding. What would it take to turn a brutal selloff into an outsized year?", "positive"),
+    ("Citi Cuts Microsoft Stock Target to $650 but Remains Bullish",
+     "The investment bank expects some near-term weakness but sees opportunities in cloud.", "negative"),
+    ("Wells Fargo's $200 Target Says NVIDIA's Selloff Went Too Far", None, "positive"),
+    ("Buy Cerebras Near $121: Susquehanna Just Called for $150 on the Nvidia Inference Deal",
+     "Cerebras fell from its IPO peak, then bounced hard. A fat backlog and ugly losses now collide.", "positive"),
+    ("TXN vs. CBRS: Which Semiconductor Stock Is a Better Buy Now?",
+     "Which stock offers the stronger balance of opportunity and risk?", "neutral"),
+    ("Nvidia Gains a New Bull as \u201cRisk/Reward Skews Positively\u201d", None, "positive"),
+    ("Microsoft Stock Appears Attractively Valued as Wall Street Sees 48% Upside", None, "positive"),
+    ("Microsoft Stock Named Top Large-Cap Pick For 2027", None, "positive"),
+    ("Buy, Sell or Hold: Apple?", None, "neutral"),               # a question, not a buy call
+    ("Fair value edges lower as analysts frame upside for the stock", None, "neutral"),   # bare 'upside'
+    ("Apple faces higher capital gains tax on buyback", None, "positive"),  # 'capital gains' is not a gain
+])
+def test_review_misfires(title, summary, label):
+    assert classify(title, summary)[0] == label
+
+
+def test_target_cut_with_words_between_and_restated_stance():
+    assert score_text("Citi cuts Microsoft stock target to $650")[1] == ["cuts target"]
+    assert score_text("Morgan Stanley lifts its Nvidia price target")[1] == ["raises target"]
+    assert score_text("Barclays kept its Overweight rating")[0] == 0           # restated stance: no tone
+    assert score_text("Analyst still bullish")[1] == []
+    assert score_text("Analyst turns bullish")[1] == ["bullish"]

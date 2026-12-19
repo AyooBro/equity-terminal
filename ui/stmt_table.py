@@ -5,6 +5,7 @@ import pandas as pd
 
 from core.fmt import fmt_big, fmt_num, fmt_pct
 from core.statements import KEY_ROWS, period_labels, with_yoy
+from core.trends import FLAT_PCT, GROWTH_PCT_CAP
 from ui import theme
 from ui.widgets import esc
 
@@ -33,6 +34,10 @@ def _fmt_value(name: str, v: float | None) -> str:
 def _yoy_cell(name: str, y: float | None) -> str:
     if y is None:
         return '<td class="yoy"><span class="faint">–</span></td>'
+    if abs(y) > GROWTH_PCT_CAP:   # near-zero prior period: a huge % would mislead (same rule as the charts)
+        return (f'<td class="yoy" style="color:{theme.MUTED}" title="prior period near zero">n/m</td>')
+    if abs(y) < FLAT_PCT:         # prints as 0.0%: flat, never ▲/▼
+        return f'<td class="yoy" style="color:{theme.MUTED}">{esc(fmt_pct(0.0, 1))}</td>'
     if name not in GROWTH_ROWS:   # neutral: no color, no arrow (arrows always pair with green/red)
         return f'<td class="yoy" style="color:{theme.MUTED}">{esc(fmt_pct(y, 1, signed=True))}</td>'
     color = theme.signed_color(y)

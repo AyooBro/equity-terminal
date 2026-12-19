@@ -7,7 +7,7 @@ sentence is emitted only when its inputs are present.
 from __future__ import annotations
 
 from core.fmt import fmt_big, fmt_num, fmt_price, is_missing
-from core.summary import _MULT_LABELS, Bullet, _g, _peer, _pct, _sign_tone, _v, _x
+from core.summary import _MULT_LABELS, GROWTH_CAP, Bullet, _g, _peer, _pct, _sign_tone, _v, _x
 from core.summary import THRESHOLDS as T
 
 _COMP_LABELS = {"pe": "P/E", "fwd_pe": "fwd P/E", "ev_ebitda": "EV/EBITDA", "ev_sales": "EV/Sales", "ps": "P/S",
@@ -16,17 +16,19 @@ _COMP_LABELS = {"pe": "P/E", "fwd_pe": "fwd P/E", "ev_ebitda": "EV/EBITDA", "ev_
 
 # ------------------------------------------------------------------ sections
 def snapshot(m: dict) -> list[Bullet]:
+    """Who the company is, its size and price, and which parts of the summary do not apply."""
     s = m.get("snapshot") or {}
     out: list[Bullet] = []
     name = s.get("name") or s.get("symbol")
     if name:
-        what = s.get("industry") or s.get("quote_type") or "company"
+        what = s.get("industry") or s.get("kind") or s.get("quote_type") or "company"
         where = f" in the {s['sector']} sector" if s.get("sector") else ""
         based = f", based in {s['country']}" if s.get("country") else ""
         out.append(Bullet(f"{name} ({s.get('symbol', '')}): {what}{where}{based}."))
     if s.get("desc"):
         out.append(Bullet(s["desc"], title="Yahoo Finance business summary (first sentences)"))
-    size_key, size_lab = ("net_assets", "Net assets") if s.get("is_fund") else ("mcap", "Market cap")
+    size_key, size_lab = ("net_assets", "Net assets") if s.get("is_fund") and not is_missing(s.get("net_assets")) \
+        else ("mcap", "Market cap")
     parts = []
     if not is_missing(s.get(size_key)):
         parts.append(f"{size_lab} {fmt_big(s[size_key])} {s.get('cap_ccy') or ''}".rstrip())
@@ -35,16 +37,22 @@ def snapshot(m: dict) -> list[Bullet]:
     if parts:
         text = "; ".join(parts)
         out.append(Bullet(text[0].upper() + text[1:] + ".", title="Yahoo quote; market cap in the major currency unit"))
-    if s.get("is_fund"):
+    if s.get("is_fund") and s.get("non_company"):
+        kind = str(s.get("kind") or "security").lower()
+        out.append(Bullet(f"A {kind} is not a company: it has no financial statements, DCF, earnings or analyst "
+                          "coverage, so this summary covers only price trend, risk and news."))
+    elif s.get("is_fund"):
         out.append(Bullet("Funds and indices have no company financials, DCF or analyst coverage, so this "
                           "summary covers only price trend, risk and news."))
     elif s.get("is_financial"):
         out.append(Bullet("Bank/insurer: liquidity ratios, gross margin, ROIC and a cash-flow DCF are not "
-                          "meaningful for balance-sheet lenders, so those parts are skipped."))
+                          "meaningful for banks and insurers (deposits, loans and policy reserves are the business, "
+                          "not financing), so those parts are skipped."))
     return out
 
 
 def growth(m: dict) -> list[Bullet]:
+    """Fiscal-year revenue/EPS growth with 3-year CAGRs, then latest-quarter growth vs peers."""
     g = m.get("growth") or {}
     out: list[Bullet] = []
     basis = g.get("basis") or "latest fiscal year"
@@ -52,12 +60,15 @@ def growth(m: dict) -> list[Bullet]:
         v, c = _v(g, key), _v(g, cagr_key)
         if v is None and c is None:
             continue
-        if v is not None:
-            word = "declined" if v < T["growth_decline"] else "grew"
+        if v is not None and abs(v) > GROWTH_CAP:   # near-zero prior year: a huge % would mislead
+            text, tone = f"{what} change n/m ({basis}: prior year near zero)", "neutral"
+            text += f"; 3-year CAGR {_pct(c)}." if c is not None else "."
+        elif v is not None:
+            tone = _sign_tone(v)                  # 0.0% as printed = flat, neutral
+            word = {"pos": "grew", "neg": "declined"}.get(tone, "was flat at")
             strong = ", strong" if v >= T["growth_strong"] else ""
             text = f"{what} {word} {_pct(abs(v), False)} ({basis}{strong})"
             text += f"; 3-year CAGR {_pct(c)}." if c is not None else "."
-            tone = _sign_tone(v)
         else:
             text, tone = f"{what} 3-year CAGR {_pct(c)}.", _sign_tone(c)
         out.append(Bullet(text, tone, "Statements: latest FY ÷ prior FY − 1; CAGR = (last ÷ first)^(1/3) − 1"))
@@ -75,6 +86,7 @@ def growth(m: dict) -> list[Bullet]:
 
 
 def profitability(m: dict, bank: bool) -> list[Bullet]:
+    """TTM margins, operating-margin level vs peers, and returns on capital (banks: net margin and ROE only)."""
     p = m.get("profitability") or {}
     out: list[Bullet] = []
     keys = (("net_margin", "net"),) if bank else (("gross_margin", "gross"), ("op_margin", "operating"),
@@ -87,10 +99,12 @@ def profitability(m: dict, bank: bool) -> list[Bullet]:
                           tone, "Statement-based TTM: profit line ÷ revenue"))
     om = _v(p, "op_margin", "v")
     if om is not None and not bank:
-        level = ("high" if om >= T["op_margin_high"] else "thin" if om < T["op_margin_thin"] else "moderate")
+        level = ("negative (an operating loss)" if om < 0 else "high" if om >= T["op_margin_high"] else
+                 "thin" if om < T["op_margin_thin"] else "moderate")
         text = f"Operating margin of {_pct(om, False)} is {level}" + _peer(p.get("op_margin"), lambda x: _pct(x, False))
-        out.append(Bullet(text + ".", title=f"High ≥ {_pct(T['op_margin_high'], False)}, thin < "
-                                            f"{_pct(T['op_margin_thin'], False)}; peers = Yahoo values"))
+        out.append(Bullet(text + ".", "neg" if om < 0 else "neutral",
+                          f"TTM operating income ÷ revenue. High ≥ {_pct(T['op_margin_high'], False)}, thin < "
+                          f"{_pct(T['op_margin_thin'], False)}, negative = operating loss; peers = Yahoo values"))
     roe, roic = _v(p, "roe", "v"), (None if bank else _v(p, "roic", "v"))
     if roe is not None or roic is not None:
         bits = [f"ROE {_pct(roe, False)}{_peer(p.get('roe'), lambda x: _pct(x, False))}" if roe is not None else None,
@@ -107,6 +121,7 @@ def profitability(m: dict, bank: bool) -> list[Bullet]:
 
 
 def health(m: dict, bank: bool) -> list[Bullet]:
+    """Liquidity, leverage and interest cover (banks/insurers: a note that these ratios do not apply)."""
     h = m.get("health") or {}
     out: list[Bullet] = []
     if bank:
@@ -138,6 +153,7 @@ def health(m: dict, bank: bool) -> list[Bullet]:
 
 
 def valuation(m: dict, ccy: str | None, price: float | None) -> list[Bullet]:
+    """Multiples vs peers, the default DCF (or why it is not meaningful) and peer-implied prices."""
     v = m.get("valuation") or {}
     mult = v.get("multiples") or {}
     out: list[Bullet] = []
@@ -152,7 +168,9 @@ def valuation(m: dict, ccy: str | None, price: float | None) -> list[Bullet]:
     if cheap or rich:
         parts = ([f"cheaper than peers on {', '.join(cheap)}"] if cheap else []) + \
                 ([f"pricier on {', '.join(rich)}"] if rich else [])
-        out.append(Bullet("Vs peers: " + "; ".join(parts) + "."))
+        out.append(Bullet("Vs peers: " + "; ".join(parts) + ".",
+                          title="Statement-based multiple vs the median of ≥3 peers' Yahoo values; within ±5% = "
+                                "in line, otherwise cheaper / pricier"))
     d = v.get("dcf") or {}
     fair, up = _v(d, "fair"), _v(d, "upside")
     if fair is not None and up is not None:
@@ -166,11 +184,12 @@ def valuation(m: dict, ccy: str | None, price: float | None) -> list[Bullet]:
         tv = _v(d, "tv_share")
         if tv is not None and tv > T["tv_share_high"]:
             out.append(Bullet(f"Terminal value is {_pct(tv, False)} of DCF enterprise value, so the result leans "
-                              "heavily on long-run assumptions."))
+                              "heavily on long-run assumptions.",
+                              title=f"PV(terminal value) ÷ enterprise value; flagged above "
+                                    f"{_pct(T['tv_share_high'], False)}"))
     elif d.get("note"):
-        out.append(Bullet("The default DCF gives a negative equity value (projected cash flows do not cover net "
-                          "debt), so it is not meaningful here.",
-                          title="Default 5-year FCFF DCF from the valuation section"))
+        out.append(Bullet(_neg_equity_text(d), title="Default 5-year FCFF DCF from the valuation section: "
+                                                     "equity = EV − net debt − minority/preferred"))
     imp = _g(v, "comps", "implied") or {}
     if imp:
         lst = ", ".join(f"{_COMP_LABELS.get(k, k)} {fmt_price(x, ccy)}" for k, x in imp.items() if not is_missing(x))
@@ -184,7 +203,20 @@ def valuation(m: dict, ccy: str | None, price: float | None) -> list[Bullet]:
     return out
 
 
-def technicals(m: dict, ccy: str | None) -> list[Bullet]:
+def _neg_equity_text(d: dict) -> str:
+    """Why the default DCF equity is negative, from its actual cause (never blames debt for a net-cash company)."""
+    if d.get("ev_negative") or d.get("net_cash"):
+        cash = ", and the company's net cash does not offset it" if d.get("net_cash") else ""
+        why = f"the projected free cash flows, terminal value included, have a negative present value{cash}"
+    elif d.get("ev_negative") is False:
+        why = "net debt and other claims exceed the enterprise value"
+    else:
+        why = "the enterprise value does not cover the claims on it"
+    return f"The default DCF gives a negative equity value ({why}), so it is not meaningful here."
+
+
+def technicals(m: dict) -> list[Bullet]:
+    """Read-out, price vs moving averages, RSI extremes, 1-year / 3-year returns and past-year risk."""
     t = m.get("technicals") or {}
     out: list[Bullet] = []
     if t.get("readout"):
@@ -201,10 +233,13 @@ def technicals(m: dict, ccy: str | None) -> list[Bullet]:
                           f"{T['rsi_oversold']:.0f})."))
     r1, c3 = _v(t, "ret_1y"), _v(t, "cagr_3y")
     if r1 is not None or c3 is not None:
-        bits = [f"1-year return {_pct(r1)}" if r1 is not None else None,
+        bits = [f"1-year return {_pct(r1)} (calendar 1Y, as on the price chart)" if r1 is not None else None,
                 f"3-year CAGR {_pct(c3)}" if c3 is not None else None]
-        out.append(Bullet(", ".join(b for b in bits if b) + ".", _sign_tone(r1 if r1 is not None else c3),
-                          "Dividend-adjusted closes; CAGR = (last ÷ first)^(365.25/days) − 1"))
+        text = ", ".join(b for b in bits if b)
+        out.append(Bullet(text[0].upper() + text[1:] + ".", _sign_tone(r1 if r1 is not None else c3),
+                          "Dividend-adjusted closes. 1-year = last close ÷ first close on/after the same date a year "
+                          "earlier − 1 (the price chart's 1Y range); 3-year CAGR = (last ÷ first)^(365.25/days) − 1 "
+                          "over 756 sessions"))
     vol, dd, beta = _v(t, "vol_1y"), _v(t, "max_dd_1y"), _v(t, "beta_1y")
     if vol is not None or dd is not None or beta is not None:
         bits = []
@@ -214,7 +249,8 @@ def technicals(m: dict, ccy: str | None) -> list[Bullet]:
         if dd is not None:
             bits.append(f"max drawdown {_pct(dd)}")
         if beta is not None:
-            bits.append(f"beta {fmt_num(beta, 2)} vs the S&P 500")
+            short = " (short history, rough)" if t.get("beta_short") else ""
+            bits.append(f"beta {fmt_num(beta, 2)} vs the S&P 500{short}")
         out.append(Bullet("Past year risk: " + ", ".join(bits) + ".",
                           "neg" if dd is not None and dd <= T["drawdown_deep"] else "neutral",
                           "σ(daily returns) × √252; drawdown = close ÷ running peak − 1; weekly beta"))

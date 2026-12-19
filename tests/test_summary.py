@@ -10,7 +10,7 @@ import httpx2
 import pytest
 import streamlit
 
-from core import summary_ai, summary_data
+from core import summary_ai, summary_data, summary_events
 from core.fetch import FetchResult
 from core.fundamentals import Fundamentals
 from core.models import CompanyProfile
@@ -121,7 +121,8 @@ def test_threshold_boundaries():
     assert next(b for b in watch if "target" in b.text).tone == "neutral"
     assert next(b for b in watch if "headlines" in b.text).tone == "neutral"
     m["growth"]["rev_fy"] = 0.0
-    assert "grew 0.0%" in _sec(rule_based(m), "Growth")[0].text
+    g0 = _sec(rule_based(m), "Growth")[0]
+    assert "was flat at 0.0%" in g0.text and g0.tone == "neutral"     # 0.0% is neither ▲ nor ▼
 
 
 def test_loss_maker_negative_tones_and_risks():
@@ -247,8 +248,9 @@ def test_claude_exceptions_become_errors_and_are_not_cached(fake):
     assert len(fake.calls) == 4
 
 
-def test_no_key(monkeypatch, fake):
+def test_no_key(monkeypatch, fake, tmp_path):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(summary_ai, "ENV_FILE", tmp_path / "none.env")
 
     class _NoSecrets:
         def get(self, key, default=None):
@@ -269,9 +271,10 @@ def _fail(*_a, **_k):
 
 @pytest.fixture
 def offline(monkeypatch):
-    for name in ("get_history", "get_risk_free", "get_earnings_raw", "get_analyst_raw", "get_news_raw",
-                 "get_ownership_raw"):
+    for name in ("get_history", "get_risk_free"):
         monkeypatch.setattr(summary_data, name, _fail)
+    for name in ("get_earnings_raw", "get_analyst_raw", "get_news_raw", "get_ownership_raw"):
+        monkeypatch.setattr(summary_events, name, _fail)
 
 
 def test_gather_all_fetches_fail(offline):

@@ -8,12 +8,12 @@ from core import risk
 from core.data import BENCHMARK, get_history, get_info, get_risk_free
 from core.fmt import fmt_num, fmt_pct, fmt_price, is_missing
 from core.models import CompanyProfile
-from core.prices import slice_daily
+from core.prices import calendar_return, slice_daily
 from core.ratio_context import quote_major
 from core.tech_read import build_readout
 from core.technicals import indicator_frame
 from ui import tech_charts, theme
-from ui.widgets import caption, esc, html_block, section_header, skeleton
+from ui.widgets import caption, esc, guarded, html_block, section_header, skeleton
 
 _CFG = {"displayModeBar": False}
 LOOKBACKS = {"6M": 6, "1Y": 12, "2Y": 24}
@@ -96,6 +96,11 @@ def render(profile: CompanyProfile) -> None:
 @st.fragment
 def _body(profile: CompanyProfile, df: pd.DataFrame, bench_close: pd.Series | None, rf: float | None,
           yahoo_beta: float | None, yahoo_basis: str) -> None:
+    guarded("Technicals", _draw, profile, df, bench_close, rf, yahoo_beta, yahoo_basis)
+
+
+def _draw(profile: CompanyProfile, df: pd.DataFrame, bench_close: pd.Series | None, rf: float | None,
+          yahoo_beta: float | None, yahoo_basis: str) -> None:
     sym, ccy = profile.symbol, profile.currency
     html_block(_CSS)
     ind = indicator_frame(df)
@@ -119,7 +124,7 @@ def _body(profile: CompanyProfile, df: pd.DataFrame, bench_close: pd.Series | No
     win = st.radio("Risk window", list(risk.RISK_WINDOWS), index=list(risk.RISK_WINDOWS).index(risk.DEFAULT_WINDOW),
                    horizontal=True, key=f"risk_win::{sym}", label_visibility="collapsed") or risk.DEFAULT_WINDOW
     rep = risk.compute_risk(df["close"], bench_close, win, rf)
-    _tiles(profile, rep, yahoo_beta, yahoo_basis)
+    _tiles(rep, yahoo_beta, yahoo_basis, df["close"])
     if rep.short_history:
         html_block(f'<div class="warn">⚠ Only {rep.n_returns} trading days of history ({esc(_d(rep.start))} → '
                    f'{esc(_d(rep.end))}), shorter than the {esc(win)} window: metrics use all available data.</div>')
@@ -134,7 +139,7 @@ def _body(profile: CompanyProfile, df: pd.DataFrame, bench_close: pd.Series | No
     _risk_charts(profile, df, bench_close, rep)
 
 
-def _tiles(p: CompanyProfile, rep: risk.RiskReport, yahoo_beta: float | None, yahoo_basis: str) -> None:
+def _tiles(rep: risk.RiskReport, yahoo_beta: float | None, yahoo_basis: str, close: pd.Series) -> None:
     b, dd = rep.beta, rep.drawdown
     y_txt = f"Yahoo {yahoo_basis}: {fmt_num(yahoo_beta, 2)}" if yahoo_beta is not None else "Yahoo beta N/A"
     b_note = f"{y_txt}" + (f" · {b.note}" if b.note else "")
@@ -153,13 +158,22 @@ def _tiles(p: CompanyProfile, rep: risk.RiskReport, yahoo_beta: float | None, ya
                 f"(US 10Y today{', assumed' if rep.rf_assumed else ''}) for the whole window")
     ret_title = (f"CAGR = (last close / first close)^(365.25 / calendar days) − 1, dividend-adjusted "
                  f"({_d(rep.start)} → {_d(rep.end)})")
+    if rep.window == "1Y":   # one 1-year return everywhere: the price chart's calendar 1Y (also summary, compare)
+        r1 = calendar_return(close)
+        ret_tile = _tile("1-year return (calendar 1Y)", _signed(r1, fmt_pct(r1, 1, signed=True)),
+                         None if r1 is not None else "history shorter than one calendar year",
+                         "last close ÷ first close on/after the same date a year earlier − 1, dividend-adjusted "
+                         "(the price chart's 1Y range)")
+    else:
+        ret_tile = _tile("Annualized return", _signed(rep.ann_return.value,
+                                                      fmt_pct(rep.ann_return.value, 1, signed=True)),
+                         rep.ann_return.note, ret_title)
     tiles = [
         _tile(f"Beta vs S&P 500 ({rep.window})", esc(fmt_num(b.beta, 2)), b_note, b_title),
         _tile("Annualized volatility", esc(fmt_pct(rep.volatility.value, 1)), rep.volatility.note, vol_title),
         _tile("Max drawdown", dd_val, dd_note, dd_title),
         _tile("Sharpe ratio", esc(fmt_num(rep.sharpe.value, 2)), rep.sharpe.note, sh_title),
-        _tile("Annualized return", _signed(rep.ann_return.value, fmt_pct(rep.ann_return.value, 1, signed=True)),
-              rep.ann_return.note, ret_title),
+        ret_tile,
     ]
     html_block(f'<div class="vkpi">{"".join(tiles)}</div>')
 

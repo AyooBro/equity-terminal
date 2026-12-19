@@ -3,7 +3,7 @@ from dataclasses import replace
 
 import pytest
 
-from core import dcf
+from core import dcf, dcf_grid
 
 # Constant 10% growth, 20% margin, WACC 10%: every year's PV is identical, so the answer is closed-form.
 #   FCFF_t = R_t × (0.20 × 0.75 + 0.05 − 0.05) − 0.10 × (R_t − R_{t−1}) = R_t × (0.15 − 0.1 × 0.1/1.1)
@@ -135,19 +135,19 @@ def test_scenario_caps_terminal_growth_below_rf():
 
 
 def test_sensitivity_grids():
-    waccs, tgs = dcf.steps(0.10, 0.01), dcf.steps(0.02, 0.005)
+    waccs, tgs = dcf_grid.steps(0.10, 0.01), dcf_grid.steps(0.02, 0.005)
     assert waccs == [0.08, 0.09, 0.10, 0.11, 0.12]
-    g = dcf.wacc_tg_grid(BASE, waccs, tgs)
+    g = dcf_grid.wacc_tg_grid(BASE, waccs, tgs)
     assert len(g) == 5 and len(g[0]) == 5
     assert g[2][2] == pytest.approx(dcf.run(BASE).equity)
     assert g[0][4] > g[2][2] > g[4][0]          # lower WACC / higher g -> more value
-    gm = dcf.growth_margin_grid(BASE, [-0.02, 0.0, 0.02], [0.15, 0.20, 0.25])
+    gm = dcf_grid.growth_margin_grid(BASE, [-0.02, 0.0, 0.02], [0.15, 0.20, 0.25])
     assert gm[1][1] == pytest.approx(dcf.run(BASE).equity)
     assert gm[2][2] > gm[1][1] > gm[0][0]
 
 
 def test_grid_cell_none_when_invalid():
-    g = dcf.wacc_tg_grid(BASE, [0.03], [0.025])
+    g = dcf_grid.wacc_tg_grid(BASE, [0.03], [0.025])
     assert g == [[None]]
 
 

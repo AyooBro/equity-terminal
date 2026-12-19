@@ -7,8 +7,9 @@ import streamlit as st
 from core.fmt import fmt_big, fmt_pct, is_missing
 from core.fundamentals import Fundamentals
 from core.models import CompanyProfile
+from core.normalize import no_statements_reason
 from core.statements import cagr
-from core.trends import capital_structure, cash_flows_latest, trend_frame
+from core.trends import capital_structure, cash_flows_latest, period_change, trend_frame
 from ui import fin_charts, theme
 from ui.stmt_table import statement_html
 from ui.widgets import caption, esc, html_block, section_header
@@ -21,16 +22,33 @@ def _growth_caption(what: str, periods: list[str], vals: list[float | None], ccy
     if len(pts) < 2:
         return f"{what}: not enough history to describe a trend."
     (p0, v0), (p1, v1) = pts[-2], pts[-1]
+    pct, status = period_change(v0, v1)
     if v0 > 0 and v1 < 0:
         chg = "turned negative"
+    elif v0 > 0 and status == "nm":   # near-zero base: a % (e.g. +16494%) would be noise
+        chg = f"{'rose' if v1 > v0 else 'fell'} from a near-zero base ({fmt_big(v0)} {ccy or ''}; % change n/m)"
+    elif v0 > 0 and status == "flat":
+        chg = "was flat (0.0%)"
     elif v0 > 0:
-        chg = f"{'rose' if v1 > v0 else 'fell'} {fmt_pct(abs(v1 / v0 - 1), 1)}"
+        chg = f"{'rose' if v1 > v0 else 'fell'} {fmt_pct(abs(pct), 1)}"
     else:
         chg = "turned positive" if v1 > 0 else ("narrowed its loss" if v1 > v0 else "deepened its loss")
     fy = [(p, v) for p, v in pts if p.startswith("FY")]
     c = cagr(pd.Series([v for _, v in fy]), len(fy) - 1) if len(fy) >= 3 else None
     tail = f"; {fy[0][0]}→{fy[-1][0]} CAGR {fmt_pct(c, 1, signed=True)}" if c is not None else ""
     return f"{what} {chg} in {p1} vs {p0} ({fmt_big(v1)} {ccy or ''}){tail}."
+
+
+def _debt_note(industry: str | None) -> str:
+    """Why debt reads differently for a bank or an insurer (caption tail; '' for other companies)."""
+    ind = (industry or "").lower()
+    if ind.startswith("insurance"):
+        return (" For insurers, debt and policyholder float fund the investment portfolio, so this is not an "
+                "industrial-style leverage measure.")
+    if ind.startswith("bank"):
+        return " Banks' debt includes funding (deposits, wholesale borrowing) that is part of normal operations."
+    return (" For banks and insurers, debt includes funding that is part of normal operations, so this is not an "
+            "industrial-style leverage measure.")
 
 
 def _trend_charts(tf, ccy: str | None, symbol: str, is_financial: bool) -> None:
@@ -70,7 +88,7 @@ def _trend_charts(tf, ccy: str | None, symbol: str, is_financial: bool) -> None:
             caption("Margins as a share of revenue (not enough history for a trend).")
 
 
-def _structure_charts(fund: Fundamentals, ccy: str | None, symbol: str) -> None:
+def _structure_charts(fund: Fundamentals, ccy: str | None, industry: str | None) -> None:
     ctx = fund.ctx
     cap = capital_structure(ctx)
     label, cf = cash_flows_latest(ctx)
@@ -83,7 +101,7 @@ def _structure_charts(fund: Fundamentals, ccy: str | None, symbol: str) -> None:
                 ["Total debt", "Equity (market cap)"], [debt, eq], title="Capital structure (market values)",
                 colors=[theme.AMBER, theme.BLUE], center=f"D/(D+E)<br>{fmt_pct(w, 1)}",
                 hover=[f"{fmt_big(debt)} {ccy}", f"{fmt_big(eq)} {ccy}"]), width="stretch", config=_CFG)
-            bank = " Banks' debt includes funding that is part of normal operations." if ctx.is_financial else ""
+            bank = _debt_note(industry) if ctx.is_financial else ""
             caption(f"Debt is {fmt_pct(w, 1)} of total capital at market value "
                     f"(book equity {fmt_big(cap['equity_book'])} {ccy}).{bank}")
         else:
@@ -113,8 +131,9 @@ def _structure_charts(fund: Fundamentals, ccy: str | None, symbol: str) -> None:
                                                    title=f"Cash bridge ({label})", currency=ccy),
                             width="stretch", config=_CFG)
             d = cf["end"] - cf["begin"]
+            oth = f" ({fmt_big(cf['other'])} {ccy})" if cf.get("other") else ""
             caption(f"Cash {'rose' if d >= 0 else 'fell'} by {fmt_big(abs(d))} {ccy} in {label}: start → operating "
-                    "(CFO), investing (CFI), financing (CFF) cash flows, FX/other → end.")
+                    f"(CFO), investing (CFI), financing (CFF) cash flows, FX/other{oth} → end.")
         else:
             html_block('<div class="card faint">Cash bridge N/A (beginning/ending cash not reported).</div>')
 
@@ -139,8 +158,8 @@ def render(profile: CompanyProfile, fund: Fundamentals | None) -> None:
     """Draw trend charts, structure donuts, cash bridge and expandable statements."""
     section_header("financials", "Financials & trends")
     if profile.is_fund:
-        html_block('<div class="card muted">Financial statements are hidden for funds and indices: '
-                   "they hold other securities and do not report revenue, earnings or a balance sheet.</div>")
+        html_block('<div class="card muted">Financial statements are hidden here: '
+                   f"{esc(no_statements_reason(profile.quote_type))}.</div>")
         return
     if fund is None or fund.financials is None or fund.ctx is None:
         why = "; ".join(fund.errors) if fund and fund.errors else "no data"
@@ -156,6 +175,7 @@ def render(profile: CompanyProfile, fund: Fundamentals | None) -> None:
         if len(tf) < 5:
             html_block(f'<div class="faint">Yahoo provides {len([p for p in tf.index if p.startswith("FY")])} '
                        "fiscal years of statements; TTM is added when newer than the last fiscal year. "
-                       "Bars: ▲ green = higher than the prior period, ▼ red = lower.</div>")
-    _structure_charts(fund, ccy, profile.symbol)
+                       "Bars: ▲ green = higher than the prior period, ▼ red = lower; gray = first period, flat, or n/m "
+                       "(prior period near zero).</div>")
+    _structure_charts(fund, ccy, profile.industry)
     _tables(fund, profile.symbol)

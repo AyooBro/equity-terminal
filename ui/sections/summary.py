@@ -12,7 +12,7 @@ from core.summary import Bullet, Summary, rule_based
 from core.summary_ai import MODEL, api_key, claude_summary
 from core.summary_data import gather
 from ui import theme
-from ui.widgets import esc, html_block, section_header, skeleton
+from ui.widgets import esc, guarded, html_block, section_header, skeleton
 
 _MARK = {"pos": (theme.GREEN, theme.UP_ARROW), "neg": (theme.RED, theme.DOWN_ARROW), "neutral": (theme.FAINT, "•")}
 _KEY_HELP = ("Claude mode sends the compact metrics shown on this page (not raw data) to the Anthropic API and "
@@ -77,10 +77,7 @@ def render(profile: CompanyProfile, fund: Fundamentals | None) -> None:
 
 @st.fragment
 def _body(profile: CompanyProfile, metrics: dict) -> None:
-    try:
-        _draw(profile, metrics)
-    except Exception as exc:  # noqa: BLE001
-        html_block(f'<div class="card muted">Summary could not be drawn ({esc(type(exc).__name__)}).</div>')
+    guarded("Summary", _draw, profile, metrics)
 
 
 def _draw(profile: CompanyProfile, metrics: dict) -> None:

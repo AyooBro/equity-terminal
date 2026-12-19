@@ -4,6 +4,7 @@ from __future__ import annotations
 from core.fmt import fmt_num, fmt_pct, is_missing
 from core.fundamentals import Fundamentals
 from core.models import CompanyProfile, Ratio
+from core.normalize import no_statements_reason
 from core.ratios import GROUPS
 from ui import theme
 from ui.widgets import badge, caption, esc, html_block, section_header, sparkline
@@ -35,6 +36,8 @@ def _value_html(r: Ratio) -> str:
     if r.value is None:
         return f'<span class="muted">{text}</span>'
     v = float(r.value)
+    if text.lstrip("+-").strip("0.%x ") == "":   # rounds to zero on screen ("0.0%"): neutral
+        return text
     if r.group in SIGNED_GROUPS and v != 0 or (r.group in LOSS_GROUPS and v < 0):
         return f'<span style="color:{theme.signed_color(v)}">{theme.arrow(v)} {text}</span>'
     return text
@@ -73,9 +76,11 @@ def _row(r: Ratio, peer_names: str) -> str:
     tip = f"{r.label}: {r.formula}" + (f" [{r.basis}]" if r.basis else "")
     note = f'<span class="r-note">{esc(r.note)}</span>' if r.note else ""
     basis = f'<span class="r-basis">{esc(r.basis)}</span>' if r.value is not None and r.basis else ""
-    return (f'<div class="rrow"><div class="r-lbl" title="{esc(tip)}">{esc(r.label)}{note}</div>'
+    one_line = r.value is None and sum(not is_missing(v) for v in r.history) < 2   # nothing for a 2nd line
+    cls = "rrow r-1l" if one_line else "rrow"
+    return (f'<div class="{cls}"><div class="r-lbl" title="{esc(tip)}">{esc(r.label)}{note}</div>'
             f'<div class="r-val" title="{esc(tip)}">{_value_html(r)}{basis}</div>'
-            f'<div>{_spark_html(r)}</div><div>{_badge_html(r, peer_names)}</div></div>')
+            f'<div class="r-spk">{_spark_html(r)}</div><div class="r-pk">{_badge_html(r, peer_names)}</div></div>')
 
 
 def _summary(symbol: str, ratios: list[Ratio]) -> str:
@@ -104,9 +109,8 @@ def render(profile: CompanyProfile, fund: Fundamentals | None) -> None:
     """Draw the grouped ratio cards (or an explanation when ratios do not apply)."""
     section_header("ratios", "Key ratios")
     if profile.is_fund:
-        html_block('<div class="card muted">Ratios built from financial statements do not apply to '
-                   f'{esc(profile.quote_type)}s: a fund owns other securities and files no income statement '
-                   "or balance sheet of its own.</div>")
+        html_block('<div class="card muted">Ratios built from financial statements do not apply here: '
+                   f"{esc(no_statements_reason(profile.quote_type))}.</div>")
         return
     if fund is None or not fund.ratios:
         why = "; ".join(fund.errors) if fund and fund.errors else "no statement data"
@@ -122,7 +126,7 @@ def render(profile: CompanyProfile, fund: Fundamentals | None) -> None:
     def stacks(layout: list[list[str]], cls: str) -> str:
         cols = "".join('<div class="rcol">' + "".join(cards[g] for g in col) + "</div>" for col in layout)
         return f'<div class="rgrid {cls}">{cols}</div>'
-    html_block(stacks(LAYOUT_3, "rg3") + stacks(LAYOUT_2, "rg2"))
+    html_block(f'<div class="rwrap">{stacks(LAYOUT_3, "rg3")}{stacks(LAYOUT_2, "rg2")}</div>')
     ccy = fund.ctx.fin_ccy if fund.ctx else None
     src = fund.peers.source if fund.peers else "peers unavailable"
     notes = list(fund.ctx.notes if fund.ctx else []) + [f"Data issue: {e}" for e in fund.errors]

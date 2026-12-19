@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import html
+import logging
 from datetime import datetime
+from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
 import streamlit as st
@@ -20,6 +22,20 @@ def esc(text: object) -> str:
 def html_block(markup: str) -> None:
     """Render trusted, pre-escaped HTML."""
     st.markdown(markup, unsafe_allow_html=True)
+
+
+def guarded(what: str, fn: Callable[..., Any], *args: Any) -> None:
+    """Error boundary for an @st.fragment body: draw fn(*args) in one slot; on an unexpected exception
+    replace the slot with a muted card. Fragment-only reruns never pass through app._safe, so each fragment
+    body calls this. st.rerun / st.stop raise BaseException subclasses, which pass through untouched."""
+    slot = st.empty()
+    try:
+        with slot.container():
+            fn(*args)
+    except Exception as exc:  # noqa: BLE001 - one broken section must not show a traceback
+        logging.getLogger(__name__).error("%s failed to render", what, exc_info=exc)
+        slot.markdown(f'<div class="card muted">{esc(what)} could not be drawn ({esc(type(exc).__name__)}).</div>',
+                      unsafe_allow_html=True)
 
 
 def change_span(abs_change: float | None, pct_change: float | None, css_class: str = "") -> str:
@@ -40,10 +56,13 @@ def caption(text: str) -> None:
     html_block(f'<div class="caption">{esc(text)}</div>')
 
 
-def kv(label: str, value: str, title: str | None = None) -> str:
-    """Label/value pair markup; `title` becomes a hover tooltip (formula or source)."""
+def kv(label: str, value: str, title: str | None = None, sub: str | None = None) -> str:
+    """Label/value pair markup; `title` becomes a hover tooltip (formula or source); `sub` is a small
+    faint line under the value (a qualifier such as 'estimated', kept off the value line so it can't clip)."""
     t = f' title="{esc(title)}"' if title else ""
-    return f'<div class="kv"{t}><span class="kv-k">{esc(label)}</span><span class="kv-v">{esc(value)}</span></div>'
+    extra = f'<span class="kv-sub">{esc(sub)}</span>' if sub else ""
+    return (f'<div class="kv"{t}><span class="kv-k">{esc(label)}</span><span class="kv-v">{esc(value)}</span>'
+            f"{extra}</div>")
 
 
 def range_bar(low: float | None, high: float | None, price: float | None, currency: str | None,

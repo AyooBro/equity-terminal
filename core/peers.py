@@ -21,6 +21,10 @@ MIN_PEER_CAP = 2e9           # drop micro-caps, unless the subject itself is sma
 MIN_PEERS_FOR_MEDIAN = 3   # a "median" of 2 is just their mean; too noisy
 IN_LINE_TOLERANCE = 0.05     # within ±5% of the median (relative) = "in line"
 FINANCIAL_SECTORS = ("Financial Services",)
+# Peer multiples above these are implausible as valuation anchors (near-zero earnings, e.g. CRWD P/E 2,124x):
+# dropped from peer medians and implied prices, still shown in the comps table.
+OUTLIER_CAPS: dict[str, float] = {"pe": 150.0, "fwd_pe": 150.0, "ev_ebitda": 100.0, "ev_sales": 50.0,
+                                  "ps": 50.0, "pb": 100.0}
 
 
 @dataclass
@@ -56,11 +60,18 @@ def _div(a: float | None, b: float | None) -> float | None:
     return None if a is None or b is None or b == 0 else a / b
 
 
+def _div_yield(info: dict[str, Any]) -> float | None:
+    """Dividend yield as a fraction: Yahoo `dividendYield` (percent) / 100, else trailing (fraction)."""
+    pct = _f(info, "dividendYield")
+    return pct / 100.0 if pct is not None else _f(info, "trailingAnnualDividendYield")
+
+
 def yahoo_metrics(info: dict[str, Any]) -> dict[str, float | None]:
     """Unitless ratios from Ticker.info, converted to the app's conventions (fractions, x).
 
-    Gotchas handled: debtToEquity is in PERCENT; dividendYield is in percent so the
-    fraction `trailingAnnualDividendYield` is used; banks report placeholder 0.0 margins.
+    Gotchas handled: debtToEquity is in PERCENT; dividendYield is in PERCENT (÷100), with the
+    fraction `trailingAnnualDividendYield` only as a fallback because for sub-unit quotes it divides a
+    GBP/USD dividend by a GBp price (SHEL.L 0.04% instead of ~3.4%); banks report placeholder 0.0 margins.
     """
     financial = str(info.get("sector") or "") in FINANCIAL_SECTORS
     ebitda = _f(info, "ebitda")
@@ -89,7 +100,7 @@ def yahoo_metrics(info: dict[str, Any]) -> dict[str, float | None]:
         "nd_ebitda": (None if financial or ebitda is None or ebitda <= 0 or debt is None or cash is None
                       else (debt - cash) / ebitda),
         "fcf_conv": _div(_f(info, "freeCashflow"), ni) if ni and ni > 0 else None,
-        "div_yield": _f(info, "trailingAnnualDividendYield"),
+        "div_yield": _div_yield(info),
         "payout": _f(info, "payoutRatio"),
     }
 
@@ -142,10 +153,17 @@ def snapshot_from_info(symbol: str, info: dict[str, Any]) -> PeerSnapshot | None
                         currency=info.get("currency"), metrics=yahoo_metrics(info))
 
 
+def is_outlier(key: str, value: float | None) -> bool:
+    """True when a peer multiple exceeds its OUTLIER_CAPS cap (keys without a cap never are)."""
+    cap = OUTLIER_CAPS.get(key)
+    return cap is not None and not is_missing(value) and float(value) > cap  # type: ignore[arg-type]
+
+
 def peer_median(peers: list[PeerSnapshot], key: str) -> tuple[float | None, int]:
-    """(median, count) of a metric across peers; None when fewer than MIN_PEERS_FOR_MEDIAN values."""
+    """(median, count) of a metric across peers, outliers (OUTLIER_CAPS) left out; None when fewer
+    than MIN_PEERS_FOR_MEDIAN values remain."""
     vals = [p.metrics.get(key) for p in peers]
-    vals = [float(v) for v in vals if not is_missing(v)]
+    vals = [float(v) for v in vals if not is_missing(v) and not is_outlier(key, v)]
     if len(vals) < MIN_PEERS_FOR_MEDIAN:
         return None, len(vals)
     return statistics.median(vals), len(vals)

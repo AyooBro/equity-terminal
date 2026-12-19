@@ -9,10 +9,11 @@ from core.dcf_inputs import build_setup
 from core.fmt import fmt_price
 from core.fundamentals import Fundamentals
 from core.models import CompanyProfile
+from core.normalize import no_statements_reason
 from ui import val_charts
 from ui.sections.comps_ui import render_comps
 from ui.sections.dcf_ui import render_dcf
-from ui.widgets import caption, esc, html_block, section_header
+from ui.widgets import caption, esc, guarded, html_block, section_header
 
 _CFG = {"displayModeBar": False}
 
@@ -21,9 +22,9 @@ def render(profile: CompanyProfile, fund: Fundamentals | None) -> None:
     """Valuation section (or an explanation when it does not apply)."""
     section_header("valuation", "Valuation")
     if profile.is_fund:
-        html_block('<div class="card muted">DCF and comparable-company valuation do not apply to '
-                   f'{esc(profile.quote_type)}s: a fund\'s value is the market value of its holdings (net asset '
-                   "value), not discounted cash flows of its own.</div>")
+        why = ("a fund's value is the market value of its holdings (net asset value), not discounted cash flows "
+               "of its own" if profile.quote_type in ("ETF", "MUTUALFUND") else no_statements_reason(profile.quote_type))
+        html_block(f'<div class="card muted">DCF and comparable-company valuation do not apply here: {esc(why)}.</div>')
         return
     if fund is None or fund.ctx is None or fund.ctx.mcap is None:
         why = "; ".join(fund.errors) if fund and fund.errors else "no statement or market-cap data"
@@ -35,17 +36,23 @@ def render(profile: CompanyProfile, fund: Fundamentals | None) -> None:
 
 @st.fragment
 def _body(profile: CompanyProfile, fund: Fundamentals, rf: float | None) -> None:
+    guarded("Valuation", _draw, profile, fund, rf)
+
+
+def _draw(profile: CompanyProfile, fund: Fundamentals, rf: float | None) -> None:
     ctx, sym = fund.ctx, profile.symbol
     auto = fund.peers.peers if fund.peers else []
     em, em_src = valuation.exit_multiple(auto, fund.ratios)
     setup = build_setup(ctx, fund.info, rf, em, em_src)
 
     html_block('<div class="sub-h">Discounted cash flow (free cash flow to the firm)</div>')
-    if profile.is_financial:
+    if profile.is_financial:   # no DCF at all: a value next to this warning would still be read as a verdict
         html_block('<div class="warn">⚠ Banks and insurers: free cash flow to the firm is not meaningful (debt and '
-                   "deposits are raw material, not financing), so a DCF of FCFF is unreliable. Lean on P/E and P/B "
-                   "comps below.</div>")
-    a = render_dcf(profile, setup, ctx.mcap, ctx.fin_ccy)
+                   "deposits are raw material, not financing; insurers' float is an operating liability), so no "
+                   "FCFF DCF is shown. Lean on the P/E, P/B and P/S comps below.</div>")
+        a = None
+    else:
+        a = render_dcf(profile, setup, ctx.mcap, ctx.fin_ccy)
 
     html_block('<div class="sub-h">Comparable companies</div>')
     subject = valuation.subject_metrics(ctx, fund.info, profile.price, profile.is_financial)
@@ -54,6 +61,7 @@ def _body(profile: CompanyProfile, fund: Fundamentals, rf: float | None) -> None
 
     html_block('<div class="sub-h">Football field</div>')
     rng = valuation.dcf_range(a, ctx.mcap, profile.price, dcf.max_terminal_growth(setup.rf)) if a is not None else None
+    dcf_left_out = a is not None and rng is None   # n/m DCF (negative equity somewhere in the range): no bar
     bars = football.build(rng, implied, fund.info, profile.low_52w, profile.high_52w,
                           is_financial=profile.is_financial)
     if not bars:
@@ -62,7 +70,9 @@ def _body(profile: CompanyProfile, fund: Fundamentals, rf: float | None) -> None
     st.plotly_chart(val_charts.football_field(bars, price=profile.price, currency=profile.currency,
                                               title=f"{sym} · Fair-value ranges vs current price ({profile.currency})"),
                     width="stretch", config=_CFG)
-    caption(_ff_caption(bars, profile.price, profile.currency))
+    caption(_ff_caption(bars, profile.price, profile.currency)
+            + (" DCF left out: its fair value is not meaningful (negative equity) at or around these drivers."
+               if dcf_left_out else ""))
 
 
 def _ff_caption(bars: list[football.Bar], price: float | None, ccy: str | None) -> str:

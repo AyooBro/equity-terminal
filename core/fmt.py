@@ -32,24 +32,35 @@ def currency_symbol(currency: str | None) -> str:
     return _CURRENCY_SYMBOLS.get(currency.upper(), f"{currency.upper()} ")
 
 
+def _signed(prefix: str, negative: bool, body: str) -> str:
+    """Place the minus sign: before a glyph symbol ('-$0.53'), after a code prefix ('GBp -1.20', 'CHF -3.00')."""
+    if not negative:
+        return f"{prefix}{body}"
+    if prefix.endswith(" "):
+        return f"{prefix}-{body}"
+    return f"-{prefix}{body}"
+
+
 def fmt_big(value: float | None, prefix: str = "", decimals: int = 2) -> str:
-    """Compact large numbers: 1.23T, 340.5B, 12.0M, 9.1K."""
+    """Compact large numbers: 1.23T, 340.5B, 12.0M, 9.1K (negatives: '-$2.50B', 'GBp -1.20M')."""
     if is_missing(value):
         return NA
     v = float(value)  # type: ignore[arg-type]
-    sign = "-" if v < 0 else ""
+    neg = v < 0
     v = abs(v)
     for div, suffix in ((1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")):
         if v >= div:
-            return f"{sign}{prefix}{v / div:.{decimals}f}{suffix}"
-    return f"{sign}{prefix}{v:.{decimals}f}"
+            return _signed(prefix, neg, f"{v / div:.{decimals}f}{suffix}")
+    return _signed(prefix, neg, f"{v:.{decimals}f}")
 
 
 def fmt_price(value: float | None, currency: str | None = None, decimals: int = 2) -> str:
-    """Price with thousands separator and currency symbol."""
+    """Price with thousands separator and currency symbol; negatives read '-$0.53' / 'GBp -1.20'."""
     if is_missing(value):
         return NA
-    return f"{currency_symbol(currency)}{float(value):,.{decimals}f}"  # type: ignore[arg-type]
+    v = float(value)  # type: ignore[arg-type]
+    body = f"{abs(v):,.{decimals}f}"
+    return _signed(currency_symbol(currency), v < 0 and body.strip("0.,") != "", body)
 
 
 def fmt_num(value: float | None, decimals: int = 2) -> str:

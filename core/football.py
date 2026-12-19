@@ -12,6 +12,8 @@ BANK_METHODS = ("pe", "pb", "ps")           # banks/insurers: EV methods are n/m
 
 @dataclass(frozen=True)
 class Bar:
+    """One football-field range (low–high, optional midpoint tick)."""
+
     label: str
     low: float
     high: float
@@ -39,7 +41,7 @@ def build(dcf_range: tuple[float | None, float | None, float | None] | None, imp
           dcf_note: str = "WACC ±1pp × terminal growth ±0.5pp", is_financial: bool = False) -> list[Bar]:
     """Ranges in display order: DCF, comps (P/E, EV/EBITDA, P/S), analyst targets, 52-week range."""
     bars: list[Bar | None] = []
-    if dcf_range:
+    if dcf_range and all(v is not None and v > 0 for v in dcf_range):   # n/m DCF: no bar at all
         lo, mid, hi = dcf_range
         bars.append(_bar("DCF", lo, hi, mid, "DCF", dcf_note))
     by_key = {i.key: i for i in implied}

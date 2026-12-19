@@ -19,6 +19,7 @@ class SearchMatch:
 
     @property
     def label(self) -> str:
+        """Dropdown text: 'AAPL · Apple Inc. · NMS (EQUITY)'."""
         return f"{self.symbol} · {self.name} · {self.exchange} ({self.quote_type})"
 
 
@@ -85,6 +86,7 @@ class PriceData:
 
     @property
     def is_intraday(self) -> bool:
+        """True for minute/hour bars (interval like '5m', '1h' is not; '1mo' is monthly)."""
         return self.interval.endswith("m") and self.interval != "1mo"
 
 
@@ -107,11 +109,13 @@ class Financials:
     fetched_at: datetime | None = None
 
     def get(self, kind: str, quarterly: bool = False) -> pd.DataFrame:
+        """Annual (or quarterly) frame for 'income' / 'balance' / 'cashflow'; empty frame when missing."""
         frames = self.quarterly if quarterly else self.annual
         return frames.get(kind, pd.DataFrame())
 
     @property
     def is_empty(self) -> bool:
+        """True when every annual and quarterly statement is empty."""
         return all(f.empty for f in self.annual.values()) and all(f.empty for f in self.quarterly.values())
 
 

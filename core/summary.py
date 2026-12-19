@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from core.fmt import fmt_big, fmt_num, fmt_pct, fmt_price, is_missing
+from core.trends import FLAT_PCT, GROWTH_PCT_CAP
 
 THRESHOLDS: dict[str, float] = {
     "growth_strong": 0.15,        # YoY / CAGR at or above this = strong growth
@@ -52,6 +53,7 @@ SECTION_TITLES = ("Business snapshot", "Growth", "Profitability", "Balance-sheet
 
 @dataclass
 class Bullet:
+    """One summary sentence with its tone (drives ▲/▼ color) and a hover formula/source."""
     text: str
     tone: str = "neutral"             # 'pos' | 'neg' | 'neutral'
     title: str | None = None          # hover: formula / source
@@ -59,6 +61,7 @@ class Bullet:
 
 @dataclass
 class Summary:
+    """A finished summary: rule-based sections of Bullets, or Claude's markdown text."""
     mode: str                                         # 'rule' | 'claude'
     sections: list[tuple[str, list[Bullet]]] = field(default_factory=list)
     text: str | None = None                           # Claude markdown
@@ -81,8 +84,13 @@ def _v(d: Any, *path: str) -> float | None:
     return None if is_missing(x) else float(x)
 
 
+FLAT = FLAT_PCT                    # |x| below this prints as 0.0% (1 dp) → neutral, never ▲/▼
+GROWTH_CAP = GROWTH_PCT_CAP        # |growth| above this = near-zero base → "n/m", never ▲/▼
+
+
 def _sign_tone(x: float | None) -> str:
-    return "neutral" if x is None or x == 0 else ("pos" if x > 0 else "neg")
+    """'pos' / 'neg' by sign; None, 0 and anything that prints as 0.0% are 'neutral'."""
+    return "neutral" if x is None or abs(x) < FLAT else ("pos" if x > 0 else "neg")
 
 
 def _pct(x: float | None, signed: bool = True) -> str:
@@ -107,54 +115,76 @@ def _peer(e: dict | None, fmt, show_vs: bool = True) -> str:
 
 # ------------------------------------------------------------------ risks & watch
 def risks(m: dict, bank: bool) -> list[Bullet]:
+    """Threshold-based red flags (shrinking revenue, losses, leverage, DCF/peer premium, volatility, misses…)."""
     out: list[Bullet] = []
     g, p, h, t = (m.get(k) or {} for k in ("growth", "profitability", "health", "technicals"))
     v, ev = m.get("valuation") or {}, m.get("events") or {}
-    add = lambda text, tone="neutral": out.append(Bullet(text, tone))  # noqa: E731
+    def add(text: str, tone: str = "neutral", title: str | None = None) -> None:
+        out.append(Bullet(text, tone, title))
+
+    pc = lambda key: _pct(T[key], False)  # noqa: E731 - threshold as a percent, for hover text
     rv = _v(g, "rev_fy")
-    if rv is not None and rv < T["growth_decline"]:
-        add(f"Revenue is shrinking ({_pct(rv)} last fiscal year).", "neg")
+    if rv is not None and -GROWTH_CAP <= rv < T["growth_decline"] and _sign_tone(rv) == "neg":
+        add(f"Revenue is shrinking ({_pct(rv)} last fiscal year).", "neg",
+            "Statements: latest fiscal-year revenue ÷ prior fiscal year − 1")
     ev_fy = _v(g, "eps_fy")
     if ev_fy is not None and ev_fy <= T["eps_slump"]:
-        add(f"Earnings per share fell {_pct(abs(ev_fy), False)} last fiscal year.", "neg")
+        add(f"Earnings per share fell {_pct(abs(ev_fy), False)} last fiscal year.", "neg",
+            f"Statements: latest FY diluted EPS ÷ prior FY − 1; flagged at ≤ {_pct(T['eps_slump'])}")
     nm = _v(p, "net_margin", "v")
     if nm is not None and nm < 0:
-        add(f"The company is loss-making (net margin {_pct(nm, False)}).", "neg")
+        add(f"The company is loss-making (net margin {_pct(nm, False)}).", "neg",
+            "Statement-based TTM net income ÷ TTM revenue")
     nd, ic, cur = _v(h, "nd_ebitda", "v"), _v(h, "int_cov", "v"), _v(h, "current", "v")
     if not bank and nd is not None and nd >= T["nd_ebitda_high"]:
-        add(f"High leverage: net debt/EBITDA {_x(nd)}.")
+        add(f"High leverage: net debt/EBITDA {_x(nd)}.", title=f"(Total debt incl. leases − cash) ÷ TTM EBITDA "
+                                                              f"(statements); flagged at ≥ {_x(T['nd_ebitda_high'])}")
     if not bank and ic is not None and ic < T["int_cov_low"]:
-        add(f"Thin interest cover ({_x(ic)}).")
+        add(f"Thin interest cover ({_x(ic)}).",
+            title=f"TTM EBIT ÷ TTM interest expense (statements); flagged below {_x(T['int_cov_low'])}")
     if not bank and cur is not None and cur < T["current_low"]:
-        add(f"Current ratio below 1 ({fmt_num(cur, 2)}).")
+        add(f"Current ratio below 1 ({fmt_num(cur, 2)}).",
+            title="Current assets ÷ current liabilities (latest balance sheet)")
     if _g(v, "dcf", "verdict") == "overvalued":
         up = _v(v, "dcf", "upside")
         gap = f" ({_pct(abs(up), False)} below the price)" if up is not None else ""
-        add(f"The base-case DCF value is well under the share price{gap}.", "neg")
+        add(f"The base-case DCF value is well under the share price{gap}.", "neg",
+            f"Default 5-year FCFF DCF (Valuation section); overvalued = fair value more than {pc('margin_of_safety')}"
+            " below the price")
     rich = [lab for k, lab in _MULT_LABELS.items() if _g(v, "multiples", k, "vs") == "worse"]
     if len(rich) >= 2:
-        add(f"Valuation premium to peers on {', '.join(rich)}.")
+        add(f"Valuation premium to peers on {', '.join(rich)}.",
+            title="Statement-based multiples vs the median of ≥3 peers' Yahoo values; pricier by more than 5%")
     vol, dd, beta, rsi = _v(t, "vol_1y"), _v(t, "max_dd_1y"), _v(t, "beta_1y"), _v(t, "rsi")
     if vol is not None and vol >= T["vol_high"]:
-        add(f"High volatility ({_pct(vol, False)} annualized).")
+        add(f"High volatility ({_pct(vol, False)} annualized).",
+            title=f"σ(daily returns, last 252 sessions) × √252; flagged at ≥ {pc('vol_high')}")
     if dd is not None and dd <= T["drawdown_deep"]:
-        add(f"Deep drawdown in the past year ({_pct(dd)}).", "neg")
+        add(f"Deep drawdown in the past year ({_pct(dd)}).", "neg",
+            f"Deepest close ÷ running peak − 1 over the last 252 sessions; flagged at ≤ {_pct(T['drawdown_deep'])}")
     if beta is not None and beta >= T["beta_high"]:
-        add(f"High market sensitivity (beta {fmt_num(beta, 2)}).")
+        add(f"High market sensitivity (beta {fmt_num(beta, 2)}).",
+            title=f"cov ÷ var of weekly returns vs the S&P 500 over the past year; flagged at ≥ {T['beta_high']}")
     if rsi is not None and rsi >= T["rsi_overbought"]:
-        add(f"Short-term overbought (RSI {fmt_num(rsi, 1)}).")
+        add(f"Short-term overbought (RSI {fmt_num(rsi, 1)}).",
+            title=f"RSI(14), Wilder smoothing of daily closes; overbought ≥ {T['rsi_overbought']:.0f}")
     e = ev.get("earnings") or {}
     rated = (e.get("beats") or 0) + (e.get("misses") or 0) + (e.get("in_line") or 0)
     if rated and (e.get("misses") or 0) / rated >= T["miss_share_high"]:
-        add(f"Missed EPS estimates in {e['misses']} of the last {rated} quarters.", "neg")
+        add(f"Missed EPS estimates in {e['misses']} of the last {rated} quarters.", "neg",
+            f"Reported EPS vs consensus estimate (Yahoo); flagged when misses ≥ {pc('miss_share_high')} of rated "
+            "quarters")
     if _g(ev, "analyst", "label") in ("Sell", "Strong sell"):
-        add(f"Analyst consensus is {ev['analyst']['label']}.", "neg")
+        add(f"Analyst consensus is {ev['analyst']['label']}.", "neg",
+            "Yahoo recommendation mean, 1 = strong buy … 5 = strong sell")
     if not out:
-        add("No threshold-based red flags in the available data (that does not mean there are no risks).")
+        add("No threshold-based red flags in the available data (that does not mean there are no risks).",
+            title="Checked against the fixed THRESHOLDS in core/summary.py")
     return out
 
 
 def watch(m: dict, ccy: str | None) -> list[Bullet]:
+    """Upcoming catalysts and sentiment: next earnings, EPS record, analysts, headlines, insider activity."""
     ev = m.get("events") or {}
     out: list[Bullet] = []
     e = ev.get("earnings") or {}
@@ -162,7 +192,8 @@ def watch(m: dict, ccy: str | None) -> list[Bullet]:
         days = e.get("days_until")
         soon = " — soon" if days is not None and 0 <= days <= T["earnings_soon_days"] else ""
         when = ("" if days is None or days < 0 else " (today)" if days == 0 else f" (in {days} days{soon})")
-        out.append(Bullet(f"Next earnings: {e['next']}{when}."))
+        out.append(Bullet(f"Next earnings: {e['next']}{when}.",
+                          title="Yahoo earnings calendar (confirmed or estimated date)"))
     rated = (e.get("beats") or 0) + (e.get("misses") or 0) + (e.get("in_line") or 0)
     if rated:
         b, mi = e.get("beats") or 0, e.get("misses") or 0
@@ -197,8 +228,10 @@ def watch(m: dict, ccy: str | None) -> list[Bullet]:
         val = (f", net {fmt_big(ins['net_value'])} {ins.get('value_ccy') or ''}".rstrip()
                if not is_missing(ins.get("net_value")) else "")
         word = "net buyers" if net > 0 else "net sellers" if net < 0 else "balanced"
-        out.append(Bullet(f"Insiders over 6 months: {ins.get('buys', 0)} buys, {ins.get('sells', 0)} sales "
-                          f"({word}{val}).", _sign_tone(net), "Open-market insider transactions (Yahoo)"))
+        b, sl = ins.get("buys", 0), ins.get("sells", 0)
+        out.append(Bullet(f"Insiders over 6 months: {b} buy{'' if b == 1 else 's'}, {sl} sale{'' if sl == 1 else 's'} "
+                          f"({word}{val}).", _sign_tone(net),
+                          "Open-market insider transactions (Yahoo); net = shares bought − shares sold"))
     return out
 
 
@@ -216,7 +249,7 @@ def rule_based(metrics: dict | None) -> Summary:
         "Profitability": lambda: R.profitability(m, bank),
         "Balance-sheet health": lambda: R.health(m, bank),
         "Valuation (vs peers and vs DCF)": lambda: R.valuation(m, ccy, price),
-        "Technical posture": lambda: R.technicals(m, ccy),
+        "Technical posture": lambda: R.technicals(m),
         "Key risks": lambda: risks(m, bank),
         "What to watch": lambda: watch(m, ccy),
     }

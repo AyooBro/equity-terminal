@@ -196,7 +196,8 @@ def build_setup(ctx: RatioContext, info: dict, rf: float | None, exit_multiple: 
     beta_raw = info.get("beta")
     if is_missing(beta_raw):
         beta = BETA_FALLBACK
-        src["beta"] = "Yahoo has no beta: market beta 1.0 assumed"
+        src["beta"] = ("Yahoo publishes no beta for this stock (often too little history): market beta 1.0 "
+                       "assumed; the risk card's own weekly beta is not used for WACC")
     else:
         beta = dcf.clamp(float(beta_raw), "beta")
         src["beta"] = f"Yahoo 5-yr monthly beta {float(beta_raw):.2f}" + (

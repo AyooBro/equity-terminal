@@ -8,6 +8,7 @@ from core.data import get_info
 from core.data_events import get_analyst_raw
 from core.fmt import fmt_num, fmt_pct, fmt_price
 from core.models import CompanyProfile
+from core.normalize import NO_COMPANY_DATA_KINDS
 from ui import analyst_charts, theme
 from ui.widgets import badge, caption, esc, html_block, section_header, skeleton
 
@@ -147,8 +148,8 @@ def render(profile: CompanyProfile) -> None:
     """KPI tiles, rating-distribution + price-target charts, and recent rating changes."""
     section_header("analysts", "Analyst consensus")
     if profile.is_fund:
-        html_block('<div class="card muted">Analyst ratings and price targets are not published for funds and '
-                   "indices.</div>")
+        html_block('<div class="card muted">Analyst ratings and price targets are not published for '
+                   f"{NO_COMPANY_DATA_KINDS}.</div>")
         return
     html_block(f"<style>{_CSS}</style>")
     holder = st.empty()
@@ -158,10 +159,13 @@ def render(profile: CompanyProfile) -> None:
         info = get_info(profile.symbol)
         view = build_analyst(res.value, profile.price, profile.currency, info.value if info.ok else None)
     holder.empty()
-    if not res.ok and not view.has_targets:
+    if res.value is None and not view.has_targets:   # whole bundle failed and info has no targets either
         html_block(f'<div class="card muted">Analyst data unavailable for {esc(profile.symbol)} '
                    f"({esc(res.error)}).</div>")
         return
+    if view.errors:   # some parts failed (not cached): say so, so "No rating distribution" is not read as fact
+        html_block(f'<div class="faint">Some analyst data failed to load and will be retried: '
+                   f"{esc('; '.join(view.errors))}.</div>")
     if not view.has_coverage:
         html_block(f'<div class="card muted">No analyst coverage on Yahoo Finance for {esc(profile.symbol)}.</div>')
         return

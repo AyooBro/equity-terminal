@@ -9,6 +9,30 @@ from core.statements import div_series, latest, row
 
 TREND_COLUMNS = ["revenue", "net_income", "fcf", "gross_margin", "op_margin", "net_margin", "fcf_margin"]
 
+# A period-over-period change above +1000% (or below -1000%) means the prior period was near zero
+# (BP.L net income FY2025 ≈ 0.05B → TTM ≈ 8B prints "+16494%"): show "n/m", not a ▲.
+# 10x keeps real jumps such as NVDA FY2024 net income (+581%).
+GROWTH_PCT_CAP = 10.0
+# |change| below this rounds to "0.0%" at one decimal: shown as flat (neutral, no ▲/▼).
+FLAT_PCT = 0.0005
+
+
+def period_change(prev: float | None, cur: float | None) -> tuple[float | None, str]:
+    """Change cur vs prev as a fraction plus a status: 'ok', 'flat', 'nm' or 'na'.
+
+    'nm' = prior <= 0 or |change| > GROWTH_PCT_CAP (near-zero base); 'na' = a side is missing.
+    The fraction is None unless the status is 'ok' or 'flat'.
+    """
+    if prev is None or cur is None or prev != prev or cur != cur:
+        return None, "na"
+    prev, cur = float(prev), float(cur)
+    if prev <= 0:
+        return None, "nm"
+    chg = cur / prev - 1.0
+    if abs(chg) > GROWTH_PCT_CAP:
+        return None, "nm"
+    return chg, ("flat" if abs(chg) < FLAT_PCT else "ok")
+
 
 def _ttm_end(ctx: RatioContext) -> pd.Timestamp | None:
     for df in (ctx.ttm_inc, ctx.q_inc):

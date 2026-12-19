@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from pathlib import Path
 
 import streamlit as st
 
@@ -61,9 +62,26 @@ class _ClaudeError(Exception):
     """Transient / configuration failure: raised inside the cached call so it is not cached."""
 
 
+ENV_FILE = Path(__file__).resolve().parent.parent / ".env"   # optional, git-ignored (see .env.example)
+
+
+def _dotenv_value(name: str, path: Path | None = None) -> str | None:
+    """Value of `name` in a simple KEY=VALUE .env file (quotes stripped, # comments ignored); None if absent."""
+    try:
+        lines = (path or ENV_FILE).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        k, sep, v = line.strip().partition("=")
+        if sep and not k.startswith("#") and k.strip().removeprefix("export ").strip() == name:
+            v = v.strip().strip('"').strip("'").strip()
+            return v or None
+    return None
+
+
 def api_key() -> str | None:
-    """ANTHROPIC_API_KEY from the environment, else Streamlit secrets; None if neither is set."""
-    key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+    """ANTHROPIC_API_KEY from the environment, else a .env file, else Streamlit secrets; None if none is set."""
+    key = os.environ.get("ANTHROPIC_API_KEY", "").strip() or _dotenv_value("ANTHROPIC_API_KEY")
     if key:
         return key
     try:
@@ -104,7 +122,7 @@ def _request(key: str, metrics_json: str) -> tuple[str | None, str | None]:
 
 
 @st.cache_data(ttl=CACHE_TTL_S, show_spinner=False)
-def _cached(symbol: str, day_iso: str, _metrics_json: str) -> tuple[str | None, str | None, str]:
+def _cached(symbol: str, day_iso: str, _metrics_json: str) -> tuple[str | None, str | None, str]:  # noqa: ARG001
     """Cache key = (symbol, day): the leading underscore keeps the metrics JSON out of the hash.
     The API key is read inside, so it never enters the cache key either."""
     key = api_key()

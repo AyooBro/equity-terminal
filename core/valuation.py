@@ -1,7 +1,9 @@
 """Glue between Fundamentals and the valuation models (pure; no network, no UI)."""
 from __future__ import annotations
 
+import math
 from dataclasses import replace
+from typing import TYPE_CHECKING
 
 from core import dcf
 from core.comps import SubjectMetrics
@@ -11,9 +13,47 @@ from core.peers import PeerSnapshot, peer_median, yahoo_metrics
 from core.ratio_context import RatioContext, quote_major
 from core.ratios import ebitda_ttm
 
+if TYPE_CHECKING:
+    from core.dcf_inputs import Setup
+
 EXIT_MULTIPLE_CLAMP = (4.0, 30.0)   # EV/EBITDA used for the terminal-value cross-check
 RANGE_WACC_STEP = 0.01
 RANGE_TG_STEP = 0.005
+
+# Bounds of the DCF number inputs (fractions; terminal growth's upper bound is risk-free − 0.5pp).
+INPUT_BOUNDS: dict[str, tuple[float, float]] = {
+    "growth": (-0.5, 1.0), "target_margin": (-1.0, 0.8), "tax_rate": (0.0, 0.5), "capex_pct": (0.0, 0.6),
+    "wacc": (0.02, 0.30), "terminal_growth": (-0.02, 0.0), "da_pct": (0.0, 0.6), "nwc_pct": (-0.5, 0.5),
+}
+EXIT_INPUT_MAX = 60.0
+
+
+def pct_grid(default: float, lo: float, hi: float) -> tuple[float, float, float]:
+    """(min, max, value) in PERCENT on the 0.1 display grid: bounds rounded inward, the rounded default
+    clamped into them (Streamlit raises if value falls outside [min, max])."""
+    lo_p, hi_p = math.ceil(lo * 1000 - 1e-6) / 10, math.floor(hi * 1000 + 1e-6) / 10
+    return lo_p, hi_p, min(max(round(default * 100, 1), lo_p), hi_p)
+
+
+def round_to_input_grid(a: dcf.Assumptions, tg_max: float) -> dcf.Assumptions:
+    """The assumptions exactly as the DCF widgets would show them (0.1% grid, exit multiple to 0.1x)."""
+    def g(v: float, key: str) -> float:
+        lo, hi = INPUT_BOUNDS[key]
+        return pct_grid(v, lo, tg_max if key == "terminal_growth" else hi)[2] / 100.0
+    em = min(max(round(float(a.exit_multiple or 0.0), 1), 0.0), EXIT_INPUT_MAX)
+    return replace(a, growth=tuple(g(x, "growth") for x in a.growth),
+                   target_margin=g(a.target_margin, "target_margin"), tax_rate=g(a.tax_rate, "tax_rate"),
+                   capex_pct=g(a.capex_pct, "capex_pct"), wacc=g(a.wacc, "wacc"),
+                   terminal_growth=g(a.terminal_growth, "terminal_growth"), da_pct=g(a.da_pct, "da_pct"),
+                   nwc_pct=g(a.nwc_pct, "nwc_pct"), exit_multiple=em or None)
+
+
+def default_assumptions(setup: Setup, scenario: str = "Base") -> dcf.Assumptions | None:
+    """Scenario preset rounded to the input grid: the exact drivers the Valuation section starts from
+    (use this anywhere a default DCF value is quoted so it matches the section). None without a base."""
+    if setup.base is None:
+        return None
+    return round_to_input_grid(dcf.scenario(setup.base, scenario, setup.rf), dcf.max_terminal_growth(setup.rf))
 
 
 def subject_metrics(ctx: RatioContext, info: dict, price: float | None, is_financial: bool) -> SubjectMetrics:
@@ -56,15 +96,17 @@ def exit_multiple(peers: list[PeerSnapshot], ratios: list[Ratio]) -> tuple[float
 
 
 def fair_value(a: dcf.Assumptions, mcap: float | None, price: float | None) -> float | None:
+    """Per-share DCF value (None when the model cannot run)."""
     res = dcf.run(a)
     return None if res.error else dcf.per_share(res.equity, mcap, price)
 
 
 def dcf_range(a: dcf.Assumptions, mcap: float | None, price: float | None,
               tg_cap: float | None = None) -> tuple[float | None, float | None, float | None] | None:
-    """(low, mid, high) fair value per share over WACC ±1pp × terminal growth ±0.5pp (growth ≤ tg_cap)."""
+    """(low, mid, high) fair value per share over WACC ±1pp × terminal growth ±0.5pp (growth ≤ tg_cap).
+    None unless all three are positive: a range that crosses zero (negative equity) is not meaningful."""
     mid = fair_value(a, mcap, price)
-    if mid is None:
+    if mid is None or mid <= 0:
         return None
     vals = []
     for dw in (-RANGE_WACC_STEP, 0.0, RANGE_WACC_STEP):
@@ -73,4 +115,6 @@ def dcf_range(a: dcf.Assumptions, mcap: float | None, price: float | None,
             v = fair_value(replace(a, wacc=a.wacc + dw, terminal_growth=g), mcap, price)
             if v is not None:
                 vals.append(v)
-    return (min(vals), mid, max(vals)) if vals else None
+    if not vals or min(vals) <= 0:
+        return None
+    return min(vals), mid, max(vals)

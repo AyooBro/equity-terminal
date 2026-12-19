@@ -16,6 +16,7 @@ TRADING_DAYS = 252
 RISK_WINDOWS: dict[str, int] = {"1Y": 252, "3Y": 756, "5Y": 1260}   # trading days
 DEFAULT_WINDOW = "3Y"
 MIN_BETA_WEEKS = 26
+FULL_BETA_WEEKS = 48       # fewer overlapping weekly returns (< ~1 year): beta gets a short-history note
 MIN_RETURNS = 20                 # fewer daily returns than this -> no volatility / Sharpe
 RF_FALLBACK = 0.0425             # used (and labelled "assumed") when ^TNX is unavailable
 
@@ -170,7 +171,9 @@ def beta_vs(close: pd.Series, bench: pd.Series, start: pd.Timestamp | None = Non
         return BetaStats(None, weeks=n, note="benchmark returns have no variance")
     beta = float(both["a"].cov(both["b"], ddof=1) / var_b)
     corr = float(both["a"].corr(both["b"]))
-    return BetaStats(beta, corr, corr * corr if not math.isnan(corr) else None, n)
+    note = (f"short history: only {n} weekly returns (under a year), so treat as rough"
+            if n < FULL_BETA_WEEKS else None)
+    return BetaStats(beta, corr, corr * corr if not math.isnan(corr) else None, n, note)
 
 
 def compute_risk(close: pd.Series, bench: pd.Series | None, window: str = DEFAULT_WINDOW,

@@ -130,6 +130,7 @@ def dividends_group(ctx: RatioContext, dividends: pd.Series | None, price: float
 
 
 def div_series_pos(num: pd.Series, den: pd.Series) -> pd.Series:
+    """num ÷ den element-wise, NaN where the denominator is not positive."""
     den = den.where(den > 0)
     return num / den
 

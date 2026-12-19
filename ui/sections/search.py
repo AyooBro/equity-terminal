@@ -30,20 +30,24 @@ def render() -> str | None:
 
     res = search_tickers(query)
     matches = res.value or []
+    symbol: str | None = None
     if matches:
         labels = {m.symbol: m.label for m in matches}
-        symbols = list(labels)
-        symbol = c2.selectbox("Matches", symbols, index=best_match_index(matches, query),
+        # index=None when every hit is fuzzy noise (ZZZQXJ -> ZZZAX): nothing auto-loads, suggestions stay pickable.
+        symbol = c2.selectbox("Matches", list(labels), index=best_match_index(matches, query),
+                              placeholder="No close match: pick a suggestion",
                               format_func=lambda s: labels.get(s, s), key=f"pick::{query.lower()}")
-    elif looks_like_symbol(query):
-        symbol = normalize_symbol(query)          # search missed it; try the symbol directly
+    if symbol is None and looks_like_symbol(query):
+        symbol = normalize_symbol(query)          # no relevant hit: try the symbol as typed (BTC-USD, GC=F, BRK.B)
         if res.error:
             c2.caption(f"Search unavailable ({res.error}); trying {symbol} directly.")
-    else:
-        html_block(f'<div class="card">No match for <b>{esc(query)}</b>. Try a ticker like '
-                   '<span class="mono">AAPL</span> or a company name like <i>Microsoft</i>.</div>')
+    if symbol is None:
+        why = f" (search unavailable: {esc(res.error)})" if res.error else ""
+        hint = ", or pick a suggestion on the right" if matches else ""
+        html_block(f'<div class="card">No match for <b>{esc(query)}</b>{why}. Try a ticker like '
+                   f'<span class="mono">AAPL</span> or a company name like <i>Microsoft</i>{hint}.</div>')
         return None
 
-    if symbol and st.query_params.get("t") != symbol:
+    if st.query_params.get("t") != symbol:
         st.query_params["t"] = symbol
     return symbol

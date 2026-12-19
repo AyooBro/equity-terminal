@@ -36,6 +36,18 @@ def _top_legend(height: int, right: int = 10) -> dict:
                 margin=dict(t=64, r=right))
 
 
+def right_margin(ind: pd.DataFrame) -> int:
+    """Right margin (px) wide enough for the right-side price tick labels plus the 'Price (CCY)' title.
+
+    Plotly keeps an axis title inside the margin, so a margin narrower than the widest tick label pushes
+    the title on top of the labels. Width ~7 px per character of the widest '1,234.00' label (11 px mono)
+    + standoff + the rotated title (~16 px)."""
+    cols = [c for c in ("close", "bb_upper", "bb_lower", "sma50", "sma200") if c in ind]
+    peak = float(ind[cols].abs().max().max()) if cols and len(ind) else 0.0
+    chars = len(f"{peak:,.2f}") if peak == peak else 6   # NaN-safe
+    return max(64, 7 * chars + 30)
+
+
 def indicators_figure(ind: pd.DataFrame, *, symbol: str, currency: str | None, lookback: str) -> go.Figure:
     """4 stacked panels sharing x: price + Bollinger + SMA 50/200, volume + 20-day avg, RSI, MACD."""
     x = _x(ind.index)
@@ -89,7 +101,8 @@ def indicators_figure(ind: pd.DataFrame, *, symbol: str, currency: str | None, l
                              line=dict(color=theme.AMBER, width=1.1), showlegend=False,
                              hovertemplate="%{y:.3f}<extra>Signal</extra>"), row=4, col=1)
 
-    fig.update_layout(template=theme.TEMPLATE_NAME, height=780, bargap=0.1, **_top_legend(780, right=24))
+    fig.update_layout(template=theme.TEMPLATE_NAME, height=780, bargap=0.1,
+                      **_top_legend(780, right=right_margin(ind)))
     fig.update_layout(title_text=f"{symbol} · Technical indicators · {lookback} · daily")
     fig.update_yaxes(automargin=True, title_standoff=6)   # wide MACD ticks (e.g. -10) must not clip the titles
     fig.update_yaxes(title_text=f"Price{unit}", tickformat=",.2f", side="right", row=1, col=1)

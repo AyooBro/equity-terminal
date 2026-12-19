@@ -1,6 +1,7 @@
 """Pure normalization of raw yfinance payloads into core.models objects (fully testable)."""
 from __future__ import annotations
 
+import difflib
 import re
 from datetime import datetime, timezone
 from typing import Any, Iterable
@@ -15,6 +16,10 @@ RECENT_IPO_DAYS = 365
 DESCRIPTION_MAX_CHARS = 240
 SEARCH_TYPES = ("EQUITY", "ETF", "INDEX", "MUTUALFUND")
 FUND_TYPES = {"ETF", "MUTUALFUND", "INDEX"}
+NON_COMPANY_TYPES = {"CRYPTOCURRENCY", "CURRENCY", "FUTURE"}   # no statements, DCF, earnings or analysts
+NO_STATEMENT_TYPES = FUND_TYPES | NON_COMPANY_TYPES             # -> CompanyProfile.is_fund
+QUOTE_TYPE_LABELS = {"EQUITY": "Equity", "ETF": "ETF", "MUTUALFUND": "Mutual fund", "INDEX": "Index",
+                     "CRYPTOCURRENCY": "Cryptocurrency", "CURRENCY": "Currency", "FUTURE": "Futures contract"}
 FINANCIAL_INDUSTRY_PREFIXES = ("Banks", "Insurance")   # DCF not meaningful
 OHLCV = ["open", "high", "low", "close", "volume"]
 
@@ -33,6 +38,25 @@ def looks_like_symbol(raw: str | None) -> bool:
     """Heuristic: could this text be a ticker (vs a company name)?"""
     s = (raw or "").strip().upper()
     return bool(s) and " " not in s and bool(_VALID_SYMBOL.match(s))
+
+
+def quote_type_label(quote_type: str | None) -> str:
+    """Readable name for a Yahoo quoteType ('CRYPTOCURRENCY' -> 'Cryptocurrency'); unknown types title-cased."""
+    qt = (quote_type or "").strip().upper()
+    return QUOTE_TYPE_LABELS.get(qt) or (qt.title() if qt else "Security")
+
+
+def no_statements_reason(quote_type: str | None) -> str:
+    """Why statement-based analysis does not apply to this quote type (a clause to follow a colon)."""
+    qt = (quote_type or "").strip().upper()
+    if qt in NON_COMPANY_TYPES:
+        return f"a {quote_type_label(qt).lower()} is not a company and files no financial statements"
+    if qt == "INDEX":
+        return "an index is a basket of stocks, not a company, and files no statements of its own"
+    return "a fund owns other securities and files no income statement or balance sheet of its own"
+
+
+NO_COMPANY_DATA_KINDS = "funds, indices, cryptocurrencies, currencies and futures"   # UI wording
 
 
 def _num(value: Any) -> float | None:
@@ -129,14 +153,14 @@ def profile_from_info(symbol: str, info: dict[str, Any] | None, now: datetime | 
         first_trade=first_trade,
         quote_time=_epoch_to_dt(info.get("regularMarketTime")),
         exchange_tz=_str(info.get("exchangeTimezoneName")),
-        is_fund=quote_type in FUND_TYPES,
+        is_fund=quote_type in NO_STATEMENT_TYPES,
         is_financial=bool(industry and industry.startswith(FINANCIAL_INDUSTRY_PREFIXES)),
         is_recent_ipo=bool(first_trade and (now - first_trade).days < RECENT_IPO_DAYS),
         fetched_at=now,
     )
     header_fields = ["exchange", "price", "change", "low_52w", "high_52w", "description"]
     header_fields += ["net_assets"] if p.is_fund else ["market_cap", "sector", "industry"]
-    if p.quote_type == "INDEX":
+    if p.quote_type == "INDEX" or p.quote_type in NON_COMPANY_TYPES:   # no AUM; often no description
         header_fields = [f for f in header_fields if f not in ("net_assets", "description")]
     p.missing = [f for f in header_fields if getattr(p, f) is None]
     return p
@@ -207,10 +231,47 @@ def normalize_search(quotes: Iterable[dict[str, Any]] | None,
     return out
 
 
-def best_match_index(matches: list[SearchMatch], query: str) -> int:
-    """Index of the exact-symbol match if any (so typing 'aapl' picks AAPL), else 0."""
+_WORDS = re.compile(r"[a-z0-9]+")
+_TICKER_ONLY = re.compile(r"[\d.=^]|-[a-z]{1,3}$", re.IGNORECASE)   # 7203, BP.L, GC=F, ^GSPC, BRK-B, BTC-USD
+FUZZY_NAME_CUTOFF = 0.8   # difflib ratio for a typo'd name word ("microsft" vs "microsoft" = 0.94)
+
+
+def is_relevant_match(m: SearchMatch, query: str) -> bool:
+    """Does a search hit plausibly answer `query`, rather than being Yahoo fuzzy-search noise?
+
+    The exact symbol, or the same root with an exchange suffix (7203 -> 7203.T), always counts. A
+    ticker-shaped query (digit, '.', '=', '^' or a short '-X' suffix) needs exactly that. Otherwise a
+    symbol prefix ('goog' -> GOOGL) counts, or every query word must match a name word: as a prefix,
+    as a substring of the joined name ('cocacola'), or as a close typo ('microsft').
+    """
+    target = normalize_symbol(query)
+    sym = m.symbol.upper()
+    if not target:
+        return False
+    if sym == target or sym.split(".")[0] == target:
+        return True
+    if looks_like_symbol(query) and _TICKER_ONLY.search(query.strip()):
+        return False
+    if sym.startswith(target):
+        return True
+    words = _WORDS.findall(m.name.lower())
+    joined = "".join(words)
+    qwords = _WORDS.findall(query.lower())
+    return bool(qwords) and all(
+        any(w.startswith(q) for w in words) or q in joined
+        or bool(difflib.get_close_matches(q, words, n=1, cutoff=FUZZY_NAME_CUTOFF))
+        for q in qwords)
+
+
+def best_match_index(matches: list[SearchMatch], query: str) -> int | None:
+    """Index to preselect in the match dropdown.
+
+    The exact-symbol hit ('aapl' -> AAPL, 'brk.b' -> BRK-B); else 0 (Yahoo's ranking, which knows
+    'google' -> Alphabet) when any hit is relevant to the query; None when every hit is fuzzy noise
+    (e.g. 'ZZZQXJ' -> ZZZAX test fund), so the caller tries the typed symbol or shows 'no match'.
+    """
     target = normalize_symbol(query)
     for i, m in enumerate(matches):
         if m.symbol.upper() == target:
             return i
-    return 0
+    return 0 if any(is_relevant_match(m, query) for m in matches) else None

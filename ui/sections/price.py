@@ -31,7 +31,8 @@ def _load(symbol: str, range_key: str) -> tuple[pd.DataFrame, str, pd.DataFrame,
     return bars, interval, daily, None
 
 
-def _benchmark(range_key: str, interval: str) -> pd.Series:
+def _benchmark(range_key: str) -> pd.Series:
+    """S&P 500 closes for the range (intraday bars for 1D/5D, else the full daily history)."""
     spec = RANGES[range_key]
     if spec.source == "intraday":
         res = get_history(BENCHMARK, spec.period or "1d", spec.interval)
@@ -40,13 +41,31 @@ def _benchmark(range_key: str, interval: str) -> pd.Series:
     return res.value.df["close"] if res.ok and res.value else pd.Series(dtype=float)
 
 
-def _takeaway(p: CompanyProfile, bars: pd.DataFrame, range_key: str, cmp: pd.DataFrame | None) -> str:
+SHORT_HISTORY_SLACK = pd.Timedelta(days=7)   # history starting this long after the range start counts as short
+
+
+def period_label(daily: pd.DataFrame, range_key: str) -> str:
+    """'over 1Y', or 'since listing (YYYY-MM-DD)' when the daily history starts well after the range would."""
+    spec = RANGES.get(range_key)
+    if spec is None or spec.source != "daily" or spec.months is None or daily.empty:
+        return f"over {range_key}"
+    first, last = daily.index[0], daily.index[-1]
+    start = last.normalize().replace(month=1, day=1) if spec.months == -1 else last - pd.DateOffset(months=spec.months)
+    if first > start + SHORT_HISTORY_SLACK:
+        return f"since listing ({first:%Y-%m-%d})"
+    return f"over {range_key}"
+
+
+def _takeaway(p: CompanyProfile, bars: pd.DataFrame, range_key: str, cmp: pd.DataFrame | None,
+              daily: pd.DataFrame | None = None) -> str:
+    """One-line performance read for the shown range (says 'since listing' when history is shorter)."""
     ret = period_return(bars["close"])
     if ret is None:
         return "Not enough data points to measure performance over this range."
     word = "up" if ret > 0 else "down" if ret < 0 else "flat"
     hi, lo = bars["high"].max(), bars["low"].min()
-    text = (f"{p.symbol} is {word} {fmt_pct(abs(ret), 1)} over {range_key} "
+    span = period_label(daily, range_key) if daily is not None else f"over {range_key}"
+    text = (f"{p.symbol} is {word} {fmt_pct(abs(ret), 1)} {span} "
             f"(range low {lo:,.2f}, high {hi:,.2f} {p.currency or ''}).")
     if cmp is not None and not cmp.empty:
         diff = (cmp["a"].iloc[-1] - cmp["b"].iloc[-1])
@@ -90,7 +109,7 @@ def render(p: CompanyProfile) -> None:
 
     cmp = None
     if "vs S&P 500" in overlays and p.symbol != BENCHMARK:
-        bench = _benchmark(range_key, interval)
+        bench = _benchmark(range_key)
         if not is_intraday:
             bench = bench[bench.index >= bars.index[0] - pd.Timedelta(days=7)]
         cmp = align_for_compare(bars["close"], bench, intraday=is_intraday)
@@ -102,7 +121,7 @@ def render(p: CompanyProfile) -> None:
                              range_label=range_key, mode="candle" if mode == "Candles" else "line",
                              sma_lines=sma_lines, compare=cmp)
     holder.plotly_chart(fig, width="stretch",config={"displaylogo": False})
-    caption(_takeaway(p, bars, range_key, cmp))
+    caption(_takeaway(p, bars, range_key, cmp, daily))
     if p.is_recent_ipo:
         notes.append("Recent IPO: history is short, so long ranges show all available data.")
     for n in notes:

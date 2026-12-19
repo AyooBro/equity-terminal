@@ -1,7 +1,9 @@
 """Compare mode (pure): metric spec, side-by-side table with best/worst, factor scores, rebased performance.
 
 All ratio metrics come from Yahoo `info` via `peers.yahoo_metrics` for every ticker, so the
-comparison is on one basis ("Yahoo basis"). Price metrics use dividend-adjusted daily closes.
+comparison is on one basis ("Yahoo basis"). Price metrics use dividend-adjusted daily closes; the 1Y return
+is the calendar-window return of the price chart (`calendar_return`), so the tear sheet's price caption, the
+summary and this table quote one number.
 """
 from __future__ import annotations
 
@@ -13,7 +15,7 @@ import pandas as pd
 from core import risk
 from core.fmt import is_missing
 from core.peers import yahoo_metrics
-from core.prices import period_return, rebase_to_100, slice_daily
+from core.prices import YEAR_MONTHS, calendar_return, rebase_to_100, slice_daily
 
 MAX_TICKERS = 4
 ONE_YEAR_DAYS = risk.RISK_WINDOWS["1Y"]      # 252 sessions
@@ -38,12 +40,15 @@ METRICS: list[MetricSpec] = [
     MetricSpec("mcap", "Market cap", "big", None, "Market",
                "Yahoo marketCap in the quote's major unit (funds: total net assets)"),
     MetricSpec("ret_1y", "1Y return", "pct", True, "Market",
-               "Last close / close 252 sessions earlier − 1 (dividend-adjusted)"),
-    MetricSpec("vol_1y", "1Y volatility", "pct", False, "Market",
-               "std of daily returns over 252 sessions × √252"),
+               "Calendar 1Y: last close ÷ first close on/after the same date a year earlier − 1 (dividend-adjusted); "
+               "same window as the price chart's 1Y range. N/A with less than a year of history"),
+    MetricSpec("vol_1y", "1Y volatility", "pct", None, "Market",
+               "std of daily returns over the last 252 sessions × √252"),
     MetricSpec("mdd_1y", "Max drawdown 1Y", "pct", True, "Market",
                "Deepest close / running peak − 1 over 252 sessions (less negative = better)"),
-    MetricSpec("beta", "Beta", "num", None, "Market", "Yahoo beta (5-year monthly vs S&P 500)"),
+    MetricSpec("beta", "Beta", "num", None, "Market",
+               "Yahoo beta (5-year monthly vs S&P 500), as published by Yahoo; N/A where Yahoo has none "
+               "(funds and indices; SPY is the S&P 500 proxy itself, beta 1 by definition)"),
     MetricSpec("pe", "P/E", "x", False, "Valuation", "Yahoo trailingPE (price ÷ TTM EPS); non-positive dropped"),
     MetricSpec("fwd_pe", "Forward P/E", "x", False, "Valuation",
                "Yahoo forwardPE (price ÷ next-FY consensus EPS); non-positive dropped"),
@@ -99,15 +104,20 @@ def _num(v: Any) -> float | None:
     return None if is_missing(v) else float(v)
 
 
+def range_returns(closes: dict[str, pd.Series], months: int) -> dict[str, float | None]:
+    """`calendar_return` per ticker over `months` (each on its own last close, as on its price chart)."""
+    return {sym: calendar_return(s, months) for sym, s in closes.items()}
+
+
 def price_metrics(close: pd.Series | None) -> dict[str, float | None]:
-    """1Y return, volatility and max drawdown from daily closes (None when < ~1 year of history)."""
+    """Calendar 1Y return, plus volatility and max drawdown over the last 252 sessions (None when short)."""
     out: dict[str, float | None] = {"ret_1y": None, "vol_1y": None, "mdd_1y": None}
     if close is None:
         return out
+    out["ret_1y"] = calendar_return(close, YEAR_MONTHS)
     win, short = risk.window_close(close, ONE_YEAR_DAYS)
     if short and len(win) < MIN_YEAR_FRACTION * ONE_YEAR_DAYS:
         return out
-    out["ret_1y"] = period_return(win)
     out["vol_1y"] = risk.annualized_vol(risk.daily_returns(win))
     out["mdd_1y"] = risk.drawdown(win).max_dd
     return out

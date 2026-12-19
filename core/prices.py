@@ -34,6 +34,8 @@ RANGES: dict[str, RangeSpec] = {
     "Max": RangeSpec("Max", "daily", months=None),
 }
 DEFAULT_RANGE = "1Y"
+YEAR_MONTHS = 12        # calendar window of the "1Y return" (the price chart's 1Y range)
+COVER_DAYS = 7          # history must start within a week of the window start
 
 # Daily slices longer than these row counts are resampled so candles stay readable.
 WEEKLY_ABOVE_ROWS = 600
@@ -86,6 +88,22 @@ def period_return(close: pd.Series) -> float | None:
     if len(s) < 2 or float(s.iloc[0]) == 0:
         return None
     return float(s.iloc[-1] / s.iloc[0] - 1)
+
+
+def calendar_return(close: pd.Series | None, months: int = YEAR_MONTHS) -> float | None:
+    """Return over the last `months` calendar months, computed exactly like the price chart's range caption:
+    `prices.slice_daily` (window starts at the last bar − N months) then `prices.period_return`.
+
+    None when the history does not reach back to the window start (within COVER_DAYS), e.g. a recent IPO,
+    so a since-listing return is never labeled as a 1-year return.
+    """
+    if close is None or len(close) < 2:
+        return None
+    idx = pd.DatetimeIndex(close.index)
+    start = idx[-1] - pd.DateOffset(months=months)
+    if idx[0] > start + pd.Timedelta(days=COVER_DAYS):
+        return None
+    return period_return(slice_daily(close, months))
 
 
 def rebase_to_100(series: pd.Series) -> pd.Series:

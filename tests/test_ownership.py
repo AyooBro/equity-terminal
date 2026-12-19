@@ -21,7 +21,6 @@ class Raw:   # same attributes as core.data_events.OwnershipRaw
     institutional: pd.DataFrame = field(default_factory=pd.DataFrame)
     mutualfund: pd.DataFrame = field(default_factory=pd.DataFrame)
     insider_tx: pd.DataFrame = field(default_factory=pd.DataFrame)
-    insider_purchases: pd.DataFrame = field(default_factory=pd.DataFrame)
     errors: list = field(default_factory=list)
 
 
@@ -123,10 +122,10 @@ def test_build_us_vs_non_us_flags():
     raw = Raw(major=MAJOR, institutional=_holders([("Blackrock", 1157077341, 0.0796, -0.0051)] * 6, 337.76),
               insider_tx=TX)
     od = build_ownership(raw, symbol="AAPL", currency="USD", now=NOW)
-    assert od.us_listing and od.value_reliable and od.value_currency == "USD" and od.notes == []
+    assert od.value_reliable and od.value_currency == "USD" and od.notes == []
     bp = build_ownership(Raw(major=MAJOR, institutional=_holders([("Pacer", 13914450, 0.0008, 0.0)], 545.9),
                              insider_tx=TX), symbol="BP.L", currency="GBp", now=NOW)
-    assert not bp.us_listing and not bp.value_reliable and bp.holder_currency == "GBP"
+    assert not bp.value_reliable and bp.holder_currency == "GBP"
     assert any("13F" in n for n in bp.notes) and any("approximate" in n for n in bp.notes)
 
 

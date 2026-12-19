@@ -27,6 +27,13 @@ def test_statement_yoy_neutral_rows_have_no_arrow_or_sign_color():
     assert "–" in _yoy_cell("Total Revenue", None)
 
 
+def test_statement_yoy_flat_and_near_zero_base_are_neutral():
+    flat = _yoy_cell("Total Revenue", 0.0001)          # prints as 0.0%: no ▲, no green
+    assert theme.MUTED in flat and theme.UP_ARROW not in flat and theme.GREEN not in flat and "0.0%" in flat
+    huge = _yoy_cell("Net Income", 164.9)               # +16,490% on a near-zero base
+    assert "n/m" in huge and theme.GREEN not in huge and theme.UP_ARROW not in huge
+
+
 def test_fmt_ratio_kinds():
     assert fmt_ratio(24.13, "x") == "24.1x" and fmt_ratio(1.234, "x") == "1.23x"
     assert fmt_ratio(0.1234, "pct") == "12.3%" and fmt_ratio(31.6, "days") == "32 d"
@@ -72,3 +79,65 @@ def test_quarterly_statement_uses_qoq_with_date_matching():
     (_, vals, chg), = with_yoy(df, window=(60, 120))
     assert chg[0] is None and abs(chg[1] - 0.10) < 1e-9 and chg[2] is None and abs(chg[3] - 0.10) < 1e-9
     assert "QoQ" in statement_html(df, quarterly=True) and "YoY" in statement_html(df, quarterly=False)
+
+
+def test_near_zero_base_growth_is_neutral_nm():
+    fig = growth_bars(["FY1", "TTM"], [0.05e9, 8.3e9], title="t", currency="USD")   # BP.L-style +16494%
+    bar = fig.data[0]
+    assert bar.text[1] == "n/m" and list(bar.marker.color)[1] == theme.GRAY
+    assert theme.UP_ARROW not in bar.text[1]
+
+
+def test_flat_change_is_neutral_without_arrow():
+    fig = growth_bars(["FY1", "FY2"], [100.0, 100.01], title="t", currency="USD")    # rounds to 0.0%
+    bar = fig.data[0]
+    assert bar.text[1] == "0.0%" and list(bar.marker.color)[1] == theme.GRAY
+    assert list(bar.textfont.color)[1] == theme.MUTED
+
+
+def test_period_change_statuses():
+    from core.trends import GROWTH_PCT_CAP, period_change
+    assert period_change(100.0, 110.0)[1] == "ok"
+    assert period_change(100.0, 100.0)[1] == "flat"
+    assert period_change(1.0, 1.0 * (GROWTH_PCT_CAP + 2))[1] == "nm"
+    assert period_change(4.37, 29.76)[1] == "ok"                 # NVDA FY2024 net income +581% stays real
+    assert period_change(0.0, 5.0) == (None, "nm") and period_change(None, 5.0) == (None, "na")
+
+
+def test_growth_caption_near_zero_and_flat():
+    from ui.sections.financials import _growth_caption
+    cap = _growth_caption("Net income", ["FY2025", "TTM"], [0.05e9, 8.3e9], "USD")
+    assert "%" not in cap.split("(")[0] and "n/m" in cap and "16" not in cap
+    assert "was flat (0.0%)" in _growth_caption("Revenue", ["FY1", "FY2"], [100.0, 100.01], "USD")
+
+
+def test_cash_bridge_short_labels_and_hover():
+    from ui.fin_charts import bar_label, cash_bridge
+    assert [bar_label(v) for v in (182.9e9, -52.5e9, -196e6, 9.31e9, 12.7e12)] == ["183B", "-52.5B", "-196M",
+                                                                                    "9.3B", "12.7T"]
+    fig = cash_bridge([("CFO", 182.9e9), ("Other", -196e6)], start=("Start", 30.2e9), end=("End", 212.9e9),
+                      title="t", currency="USD")
+    assert list(fig.data[0].text) == ["30.2B", "183B", "", "213B"]   # tiny step: hover only
+    assert fig.data[0].customdata[1] == "182.90B USD" and fig.layout.margin.r >= 20
+
+
+def test_debt_note_is_type_specific():
+    from ui.sections.financials import _debt_note
+    assert "insurers" in _debt_note("Insurance - Diversified") and "Banks'" not in _debt_note("Insurance - Life")
+    assert "Banks'" in _debt_note("Banks - Diversified")
+    assert "banks and insurers" in _debt_note(None)
+
+
+def test_cash_bridge_hides_tiny_step_labels():
+    from ui.fin_charts import cash_bridge
+    fig = cash_bridge([("CFO", 182.9e9), ("CFF", -52.5e9), ("Other", -196e6)], start=("Start", 30.2e9),
+                      end=("End", 160.4e9), title="t", currency="USD")
+    assert list(fig.data[0].text) == ["30.2B", "183B", "-52.5B", "", "160B"]
+    assert fig.data[0].customdata[3] == "-196.00M USD"                 # value still in the hover
+
+
+def test_cash_bridge_keeps_labels_on_tiny_main_flows():
+    from ui.fin_charts import cash_bridge
+    fig = cash_bridge([("CFO", 46.8e9), ("CFI", -44.5e9), ("CFF", 1.2e9), ("Other", 0.5e9)],
+                      start=("Start", 48.4e9), end=("End", 52.4e9), title="t", currency="USD")
+    assert list(fig.data[0].text)[3:5] == ["1.2B", ""]                  # CFF kept, FX/other plug hidden

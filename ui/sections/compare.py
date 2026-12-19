@@ -127,11 +127,22 @@ def _perf(closes: dict[str, pd.Series], ccy: dict[str, str | None]) -> None:
                    f"over {esc(rng)}.</div>")
         return
     st.plotly_chart(compare_charts.perf_chart(frame, ccy), width="stretch", config=_CFG)
-    rets = {s: r for s, r in compare.perf_returns(frame).items() if r is not None}
-    start = pd.Timestamp(frame.index[0]).strftime("%Y-%m-%d")
-    if rets:
-        caption(f"Since {start}: {perf_takeaway(rets)} (dividend-adjusted, each in its own currency; common start, "
-                "other exchanges' holidays carried forward).")
+    caption(perf_caption(compare.range_returns(closes, RANGES[rng]), rng, pd.Timestamp(frame.index[0])))
+
+
+def perf_caption(rets: dict[str, float | None], rng: str, start: pd.Timestamp) -> str:
+    """Range returns on the price chart's definition (for 1Y: the table's '1Y return'), so 'best' agrees with
+    the table; the lines themselves are rebased at the common start date."""
+    have = {s: r for s, r in rets.items() if r is not None}
+    short = [s for s, r in rets.items() if r is None]
+    how = f"each ticker's last close vs its close {rng} earlier, as on its price chart"
+    how += " and in the table's 1Y return" if rng == "1Y" else ""
+    text = (f"{rng} return: {perf_takeaway(have)} ({how}; dividend-adjusted, each in its own currency)."
+            if have else f"No ticker has {rng} of history.")
+    if short and have:
+        text += f" {', '.join(short)}: less than {rng} of history."
+    return (text + f" Lines are rebased to 100 at the first common date ({start:%Y-%m-%d}); other exchanges' "
+            "holidays are carried forward.")
 
 
 def perf_takeaway(rets: dict[str, float]) -> str:

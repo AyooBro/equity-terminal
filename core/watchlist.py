@@ -2,6 +2,12 @@
 
 Entries are small dicts {"symbol", "name", "currency"} so rows render without an info call.
 Every list function returns a NEW list; callers persist with `save()`.
+
+Quotes use UNADJUSTED daily closes (yf.download auto_adjust=False, the "Close" column; splits are still
+applied by Yahoo): last price, day change and sparkline all come from that one series, so on an
+ex-dividend day the change matches the quote header (Yahoo's previous close is unadjusted).
+`QuoteCache` + `plan_quotes` / `update_cache` let the sidebar reuse the last batch for any subset of
+symbols (removing a row is instant) and download only symbols it has not fetched yet.
 """
 from __future__ import annotations
 
@@ -9,9 +15,9 @@ import json
 import logging
 import os
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Sequence
 
 import pandas as pd
 
@@ -183,3 +189,42 @@ def parse_download(df: pd.DataFrame | None, symbols: Iterable[str]) -> dict[str,
         out[sym] = WatchQuote(symbol=sym, last=last, change_pct=pct,
                               closes=[float(v) for v in s.iloc[-SPARK_POINTS:]], as_of=_as_of(s.index[-1]))
     return out
+
+
+def lagging(quotes: dict[str, WatchQuote]) -> dict[str, date]:
+    """{symbol: last bar date} for rows whose last daily bar is older than the newest row's (a market that
+    has not printed today's bar yet, e.g. Tokyo's latest session missing from Yahoo, or a local holiday)."""
+    days = {s: q.as_of.date() for s, q in quotes.items() if q.as_of is not None}
+    if not days:
+        return {}
+    newest = max(days.values())
+    return {s: d for s, d in days.items() if d < newest}
+
+
+# ---------------------------------------------------------------- session reuse of fetched quotes
+@dataclass(frozen=True)
+class QuoteCache:
+    """Quotes from earlier downloads in this session. `symbols` = every symbol requested (incl. ones Yahoo
+    had no data for), `fetched_at` = epoch seconds of the OLDEST download still in the cache."""
+
+    fetched_at: float
+    symbols: frozenset[str]
+    quotes: dict[str, WatchQuote]
+
+
+def plan_quotes(cache: QuoteCache | None, symbols: Sequence[str], now: float,
+                ttl: float) -> tuple[dict[str, WatchQuote], tuple[str, ...]]:
+    """(quotes reusable from the cache, symbols still to download). A missing or expired cache → download all."""
+    syms = tuple(dict.fromkeys(s for s in symbols if s))
+    if cache is None or now - cache.fetched_at >= ttl:
+        return {}, syms
+    have = {s: cache.quotes[s] for s in syms if s in cache.quotes}
+    return have, tuple(s for s in syms if s not in cache.symbols)
+
+
+def update_cache(cache: QuoteCache | None, requested: Sequence[str], fetched: dict[str, WatchQuote],
+                 now: float, ttl: float) -> QuoteCache:
+    """Cache after a successful download of `requested`: merged into a fresh cache, replaced if expired."""
+    if cache is None or now - cache.fetched_at >= ttl:
+        return QuoteCache(now, frozenset(requested), dict(fetched))
+    return QuoteCache(cache.fetched_at, cache.symbols | frozenset(requested), {**cache.quotes, **fetched})

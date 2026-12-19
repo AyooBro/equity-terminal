@@ -7,6 +7,8 @@ Implied price per method = price × implied equity value / market cap, where
   EV/EBITDA, EV/Sales: m × metric − net debt − minority/preferred
   Fwd P/E: price × m / the subject's own forward P/E (Yahoo)
 The range uses the peers' 25th–75th percentile multiple, the midpoint the median.
+Implausible peer multiples (above peers.OUTLIER_CAPS, e.g. P/E > 150x) stay in the table but are left
+out of medians, means and implied prices, with an "excluded (outlier …)" note; ≥3 peers must remain.
 """
 from __future__ import annotations
 
@@ -14,7 +16,7 @@ import statistics
 from dataclasses import dataclass, field
 
 from core.fmt import is_missing
-from core.peers import MIN_PEERS_FOR_MEDIAN, PeerSnapshot
+from core.peers import MIN_PEERS_FOR_MEDIAN, OUTLIER_CAPS, PeerSnapshot, is_outlier
 
 # (key, column label, kind) — keys match Ratio.key / PeerSnapshot.metrics
 COLUMNS: list[tuple[str, str, str]] = [
@@ -31,6 +33,8 @@ MIN_MULTIPLE = 0.1    # Yahoo sometimes reports ~0.0x (currency mix-ups, e.g. SK
 
 @dataclass
 class CompRow:
+    """One comps-table row (target or peer); `values` keyed like COLUMNS, raw (outliers included)."""
+
     symbol: str
     name: str
     market_cap: float | None
@@ -71,14 +75,18 @@ class Implied:
 
     @property
     def ok(self) -> bool:
+        """True when an implied mid price was computed."""
         return self.mid is not None
 
 
 @dataclass
 class Stats:
+    """Peer median / mean / count per column, outliers excluded; `outliers` lists them ("CRWD 2,124x")."""
+
     median: dict[str, float | None] = field(default_factory=dict)
     mean: dict[str, float | None] = field(default_factory=dict)
     count: dict[str, int] = field(default_factory=dict)
+    outliers: dict[str, list[str]] = field(default_factory=dict)
 
 
 def clean_value(key: str, v: float | None) -> float | None:
@@ -94,8 +102,23 @@ def clean_value(key: str, v: float | None) -> float | None:
 
 
 def peer_values(peers: list[PeerSnapshot], key: str) -> list[float]:
+    """Clean peer values of one column, outliers (above OUTLIER_CAPS) left out."""
     vals = [clean_value(key, p.metrics.get(key)) for p in peers]
-    return [v for v in vals if v is not None]
+    return [v for v in vals if v is not None and not is_outlier(key, v)]
+
+
+def peer_outliers(peers: list[PeerSnapshot], key: str) -> list[str]:
+    """Peers whose multiple exceeds its cap, as 'SYM 2,124x' labels (largest multiple first)."""
+    hits = [(p.symbol, v) for p in peers if (v := clean_value(key, p.metrics.get(key))) is not None
+            and is_outlier(key, v)]
+    return [f"{sym} {v:,.0f}x" for sym, v in sorted(hits, key=lambda h: -h[1])]
+
+
+def outlier_note(key: str, outliers: list[str]) -> str | None:
+    """'excluded (outlier, P/E > 150x): CRWD 2,124x' or None when there are none."""
+    if not outliers:
+        return None
+    return f"excluded (outlier, {METHOD_LABELS[key]} > {OUTLIER_CAPS[key]:.0f}x): {', '.join(outliers)}"
 
 
 def peer_stats(peers: list[PeerSnapshot]) -> Stats:
@@ -107,6 +130,9 @@ def peer_stats(peers: list[PeerSnapshot]) -> Stats:
         st.median[key] = statistics.median(vals) if enough else None
         st.mean[key] = statistics.fmean(vals) if enough else None
         st.count[key] = len(vals)
+        out = peer_outliers(peers, key) if key in OUTLIER_CAPS else []
+        if out:
+            st.outliers[key] = out
     return st
 
 
@@ -121,6 +147,7 @@ def table_rows(symbol: str, name: str, market_cap: float | None, currency: str |
 
 
 def quartiles(vals: list[float]) -> tuple[float, float, float]:
+    """Inclusive 25th / 50th / 75th percentiles of at least two values."""
     q1, q2, q3 = statistics.quantiles(vals, n=4, method="inclusive")
     return q1, q2, q3
 
@@ -162,13 +189,17 @@ def implied_price(key: str, s: SubjectMetrics, peers: list[PeerSnapshot]) -> Imp
     """Implied price range for one method; `note` explains exclusions."""
     out = Implied(key=key, label=METHOD_LABELS[key], applied_to=_APPLIED[key])
     vals = [v for v in peer_values(peers, key) if v > 0]
+    outliers = peer_outliers(peers, key)
+    out_note = outlier_note(key, outliers)
     out.n = len(vals)
     reason = _exclusion(key, s)
     if reason:
         out.note = reason
         return out
     if len(vals) < MIN_PEERS_FOR_MEDIAN:
-        out.note = f"excluded: only {len(vals)} peer(s) with a positive {out.label} (need {MIN_PEERS_FOR_MEDIAN})"
+        kept = "plausible positive" if outliers else "positive"
+        out.note = "; ".join(filter(None, [
+            f"excluded: only {len(vals)} peer(s) with a {kept} {out.label} (need {MIN_PEERS_FOR_MEDIAN})", out_note]))
         return out
     if not s.price or not s.mcap or s.mcap <= 0:
         out.note = "excluded: market cap unavailable"
@@ -183,13 +214,16 @@ def implied_price(key: str, s: SubjectMetrics, peers: list[PeerSnapshot]) -> Imp
             eq = _equity_from(key, m, s)
             prices.append(None if eq is None else s.price * eq / s.mcap)
     out.low, out.mid, out.high = prices
+    notes: list[str | None] = [out_note]
+    skipped = len(peers) - len(vals) - len(outliers)
     if out.mid is not None and out.mid <= 0:
-        out.note = "implied equity value is negative (net debt exceeds the implied EV)"
-    skipped = len(peers) - len(vals)
-    if skipped and not out.note:
-        out.note = f"{skipped} peer(s) without a positive {out.label} left out"
+        notes.insert(0, "implied equity value is negative (net debt exceeds the implied EV)")
+    elif skipped:
+        notes.append(f"{skipped} peer(s) without a positive {out.label} left out")
+    out.note = "; ".join(filter(None, notes)) or None
     return out
 
 
 def implied_all(s: SubjectMetrics, peers: list[PeerSnapshot]) -> list[Implied]:
+    """Implied price per method, in MULTIPLES order."""
     return [implied_price(k, s, peers) for k in MULTIPLES]

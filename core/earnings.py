@@ -71,6 +71,7 @@ class EarningsData:
 
     @property
     def rated(self) -> int:
+        """Quarters with a beat / miss / in-line verdict."""
         return self.beats + self.misses + self.in_line
 
 

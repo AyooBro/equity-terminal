@@ -2,18 +2,22 @@
 
 Same contract as core/data.py: public functions return FetchResult and never raise;
 transient failures raise DataUnavailable inside the cached function (not cached),
-while "no data" (empty frames, e.g. ETFs) is a normal cached value.
-Calls are made sequentially: the explorer found parallel yfinance calls slower.
+while "no data" (empty frames, e.g. ETFs) is a normal cached value. When only SOME parts fail
+after retries, PartialData carries the partial value out of the cached function: the wrapper
+returns it with error "partial: ..." and the next rerun retries (not cached for an hour).
+Statements and peer-candidate infos are fetched in parallel; an earlier "parallel is slower" finding
+was the per-thread DNS stall that core.data's shared curl session now removes.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pandas as pd
 import streamlit as st
 import yfinance as yf
 
-from core.data import FUNDAMENTALS_TTL_S, DataUnavailable, _info_cached, _now
+from core.data import FUNDAMENTALS_TTL_S, DataUnavailable, PartialData, _info_cached, _now, get_info
 from core.fetch import FetchResult, call_with_retry
 from core.models import STATEMENT_KINDS, Financials
 from core.normalize import is_info_valid, normalize_symbol
@@ -31,27 +35,43 @@ def _yf_statement(symbol: str, kind: str, freq: str) -> pd.DataFrame:
     return out if isinstance(out, pd.DataFrame) else pd.DataFrame()
 
 
+# 3 kinds x yearly/quarterly + the 2 trailing frames (the balance sheet has no TTM)
+_STMT_JOBS = [(k, f) for k in STATEMENT_KINDS for f in ("yearly", "quarterly")] + [
+    ("income", "trailing"), ("cashflow", "trailing")]
+
+
+def _fetch_statement(job: tuple[str, str], symbol: str) -> FetchResult[pd.DataFrame]:
+    return call_with_retry(_yf_statement, symbol, job[0], job[1], retries=2, timeout_s=15)
+
+
 @st.cache_data(ttl=FUNDAMENTALS_TTL_S, show_spinner=False)
 def _financials_cached(symbol: str, currency: str | None) -> Financials:
+    """All statements; DataUnavailable if every fetched frame is empty after errors, PartialData if some failed."""
     fin = Financials(symbol=symbol, currency=currency, fetched_at=_now())
-    errors = 0
-    for kind in STATEMENT_KINDS:
-        for freq, target in (("yearly", fin.annual), ("quarterly", fin.quarterly)):
-            res = call_with_retry(_yf_statement, symbol, kind, freq, retries=2, timeout_s=15)
-            errors += 0 if res.ok else 1
-            target[kind] = clean_statement(res.value if res.ok else None)
-    for kind in ("income", "cashflow"):   # balance sheet has no trailing frame
-        res = call_with_retry(_yf_statement, symbol, kind, "trailing", retries=2, timeout_s=15)
-        fin.ttm[kind] = clean_statement(res.value if res.ok else None)
-    if errors and fin.is_empty:
-        raise DataUnavailable("statements unavailable")
+    with ThreadPoolExecutor(max_workers=len(_STMT_JOBS), thread_name_prefix="stmt") as pool:
+        results = list(pool.map(lambda job: _fetch_statement(job, symbol), _STMT_JOBS))
+    failed: list[str] = []
+    for (kind, freq), res in zip(_STMT_JOBS, results, strict=True):
+        if not res.ok:
+            failed.append(f"{kind} {freq}: {res.error}")
+        frame = clean_statement(res.value if res.ok else None)
+        target = fin.ttm if freq == "trailing" else fin.annual if freq == "yearly" else fin.quarterly
+        target[kind] = frame
+    if failed and fin.is_empty:
+        raise DataUnavailable(f"statements unavailable ({failed[0]})")
+    if failed:
+        raise PartialData(f"{len(failed)} of {len(_STMT_JOBS)} statements failed ({failed[0]})", fin)
     return fin
 
 
 def get_financials(symbol: str, currency: str | None) -> FetchResult[Financials]:
-    """Annual, quarterly and TTM statements. `currency` = the filer's financialCurrency."""
+    """Annual, quarterly and TTM statements. `currency` = the filer's financialCurrency.
+
+    Some statements failed -> value = the partial Financials (failed frames empty), error = "partial: ..."."""
     try:
         return FetchResult(value=_financials_cached(normalize_symbol(symbol), currency))
+    except PartialData as exc:
+        return FetchResult(value=exc.value, error=f"partial: {exc}")
     except DataUnavailable as exc:
         return FetchResult(value=None, error=str(exc))
 
@@ -132,18 +152,27 @@ def _yf_group_name(kind: str, key: str) -> str:
 
 
 def _collect(kind: str, key: str, symbol: str, name: str | None, min_cap: float, limit: int,
-             chosen: list[PeerSnapshot]) -> bool:
-    """Append acceptable peers from one Yahoo industry/sector list; False if the list failed."""
+             chosen: list[PeerSnapshot], failed: list[str]) -> bool:
+    """Append acceptable peers from one Yahoo industry/sector list; False if the list failed.
+
+    Candidate infos are warmed concurrently, then accepted in list order (same peers as a sequential walk).
+    Candidates whose info failed before the limit was reached are appended to `failed`."""
     res = call_with_retry(_yf_top_companies, kind, key, retries=2, timeout_s=15)
     if not res.ok:
+        failed.append(f"{kind} list: {res.error}")
         return False
-    for sym in peer_candidates(res.value, exclude=symbol, limit=PEER_CANDIDATES + len(chosen)):
-        if len(chosen) >= limit or any(p.symbol == sym for p in chosen):
+    cands = [s for s in peer_candidates(res.value, exclude=symbol, limit=PEER_CANDIDATES + len(chosen))
+             if not any(p.symbol == s for p in chosen)]
+    with ThreadPoolExecutor(max_workers=max(1, len(cands)), thread_name_prefix="peerinfo") as pool:
+        infos = dict(zip(cands, pool.map(get_info, cands), strict=True))   # get_info never raises
+    for sym in cands:
+        if len(chosen) >= limit:
+            break
+        info_res = infos[sym]
+        if not info_res.ok:
+            failed.append(f"{sym}: {info_res.error}")
             continue
-        try:
-            info: dict[str, Any] = _info_cached(sym)
-        except DataUnavailable:
-            continue
+        info: dict[str, Any] = info_res.value or {}
         snap = snapshot_from_info(sym, info) if is_info_valid(info) else None
         if snap is not None and accept_peer(snap, symbol, name, min_cap):
             chosen.append(snap)
@@ -154,31 +183,39 @@ def _collect(kind: str, key: str, symbol: str, name: str | None, min_cap: float,
 def _peers_cached(symbol: str, name: str | None, industry_key: str | None, sector_key: str | None,
                   min_cap: float, limit: int) -> PeerSet:
     chosen: list[PeerSnapshot] = []
+    failed: list[str] = []
     ok_any, parts = False, []
     if industry_key:
-        ok_any |= _collect("industry", industry_key, symbol, name, min_cap, limit, chosen)
+        ok_any |= _collect("industry", industry_key, symbol, name, min_cap, limit, chosen, failed)
         if chosen:
             label = call_with_retry(_yf_group_name, "industry", industry_key, retries=1).value
             parts.append(f"largest US-listed companies in Yahoo industry '{label or industry_key}'")
     if len(chosen) < MIN_PEERS and sector_key:
         before = len(chosen)
-        ok_any |= _collect("sector", sector_key, symbol, name, min_cap, limit, chosen)
+        ok_any |= _collect("sector", sector_key, symbol, name, min_cap, limit, chosen, failed)
         if len(chosen) > before:
             label = call_with_retry(_yf_group_name, "sector", sector_key, retries=1).value
             parts.append(f"{'topped up with ' if parts else ''}sector leaders in '{label or sector_key}'")
     if not ok_any:
         raise DataUnavailable("peer lists unavailable")
-    return PeerSet(peers=chosen, source="; ".join(parts) or "no peers found")
+    peers = PeerSet(peers=chosen, source="; ".join(parts) or "no peers found")
+    if failed:   # a smaller / sector-only set is not cached for an hour: the next rerun retries
+        raise PartialData(f"{len(failed)} peer lookup(s) failed ({failed[0]})", peers)
+    return peers
 
 
 def get_peers(symbol: str, name: str | None, industry_key: str | None, sector_key: str | None,
               subject_cap_usd: float | None = None, limit: int = 6) -> FetchResult[PeerSet]:
-    """Peer companies for badges/comps: same Yahoo industry, else sector leaders; >= min_peer_cap."""
+    """Peer companies for badges/comps: same Yahoo industry, else sector leaders; >= min_peer_cap.
+
+    Some lookups failed -> value = the peers found so far, error = "partial: ..." (not cached)."""
     if not industry_key and not sector_key:
         return FetchResult(value=PeerSet(peers=[], source="no industry classification"))
     cap = float(f"{min_peer_cap(subject_cap_usd):.1g}")   # rounded so the cache key is stable
     try:
         return FetchResult(value=_peers_cached(normalize_symbol(symbol), name, industry_key, sector_key, cap, limit))
+    except PartialData as exc:
+        return FetchResult(value=exc.value, error=f"partial: {exc}")
     except DataUnavailable as exc:
         return FetchResult(value=None, error=str(exc))
 

@@ -38,6 +38,8 @@ KIND_LABEL = {"buy": "Buy", "sell": "Sell", "buyback": "Buyback", "award": "Awar
 
 @dataclass
 class OwnershipSplit:
+    """Who owns the shares: insider / institution / other fractions and the institution count."""
+
     insiders: float | None
     institutions: float | None
     other: float | None              # 1 - insiders - institutions, clamped at 0; None if either is missing
@@ -47,6 +49,8 @@ class OwnershipSplit:
 
 @dataclass
 class Holder:
+    """One institutional or mutual-fund holder from Yahoo's 13F-based top-10 lists."""
+
     name: str
     shares: float | None
     pct_held: float | None           # fraction of shares outstanding
@@ -57,6 +61,8 @@ class Holder:
 
 @dataclass
 class InsiderTx:
+    """One insider filing, classified from Yahoo's text (buy / sell / award / …)."""
+
     date: date | None
     insider: str
     position: str
@@ -70,6 +76,8 @@ class InsiderTx:
 
 @dataclass
 class InsiderSummary:
+    """Open-market insider buys and sells over the last N months (counts, shares, values)."""
+
     months: int
     start: date | None = None        # first day counted (1st of the month, same window as the monthly chart)
     buy_count: int = 0
@@ -81,15 +89,19 @@ class InsiderSummary:
 
     @property
     def net_shares(self) -> float:
+        """Shares bought − shares sold."""
         return self.buy_shares - self.sell_shares
 
     @property
     def net_value(self) -> float:
+        """Value bought − value sold."""
         return self.buy_value - self.sell_value
 
 
 @dataclass
 class OwnershipData:
+    """Normalized ownership view for the earnings & owners section, with notes on data quality."""
+
     split: OwnershipSplit | None
     institutional: list[Holder] = field(default_factory=list)
     mutualfund: list[Holder] = field(default_factory=list)
@@ -100,7 +112,6 @@ class OwnershipData:
     holder_currency: str | None = None      # major unit of the quote currency
     value_currency: str | None = None       # insider Value currency ("USD" when reliable)
     value_reliable: bool = True
-    us_listing: bool = True
     notes: list[str] = field(default_factory=list)
 
 
@@ -185,7 +196,16 @@ def insider_transactions(df: pd.DataFrame) -> list[InsiderTx]:
                              position=_str(r.get("Position")), kind=kind, direction=DIRECTION.get(kind, 0),
                              shares=abs(sh) if sh is not None else None, value=_num(r.get("Value")),
                              text=_str(r.get("Text")), ownership=_str(r.get("Ownership"))))
-    return sorted(out, key=lambda t: t.date or date.min, reverse=True)
+    return sorted(drop_shadow_rows(out), key=lambda t: t.date or date.min, reverse=True)
+
+
+def drop_shadow_rows(txs: list[InsiderTx]) -> list[InsiderTx]:
+    """Drop 'Other' rows without a value that shadow a classified row (buy, sell, gift, award, …) by the same insider on the same day for the
+    same share count (Yahoo often lists a Form 4 sale twice: once priced, once as a bare 'Other' line)."""
+    trades = {(t.date, t.insider.upper(), t.shares)
+              for t in txs if t.kind != "other" and t.shares}
+    return [t for t in txs if not (t.kind == "other" and not t.value and t.shares
+                                   and (t.date, t.insider.upper(), t.shares) in trades)]
 
 
 def window_start(today: date, months: int) -> date:
@@ -236,7 +256,7 @@ def build_ownership(raw: OwnershipRaw | None, *, symbol: str, currency: str | No
     major_ccy, factor = quote_major(currency)
     us = is_us_listing(symbol, currency)
     if raw is None:
-        return OwnershipData(split=None, holder_currency=major_ccy, us_listing=us, notes=["No ownership data."])
+        return OwnershipData(split=None, holder_currency=major_ccy, notes=["No ownership data."])
     notes = list(raw.errors)
     txs = insider_transactions(raw.insider_tx)
     reliable = (currency or "").upper() == "USD"
@@ -253,4 +273,4 @@ def build_ownership(raw: OwnershipRaw | None, *, symbol: str, currency: str | No
         split=ownership_split(raw.major), institutional=inst, mutualfund=holders(raw.mutualfund, factor),
         transactions=txs, summary_6m=summarize(txs, 6, today), summary_12m=summarize(txs, 12, today),
         monthly=monthly_activity(txs, today), holder_currency=major_ccy,
-        value_currency="USD" if reliable else None, value_reliable=reliable, us_listing=us, notes=notes)
+        value_currency="USD" if reliable else None, value_reliable=reliable, notes=notes)

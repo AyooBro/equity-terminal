@@ -19,6 +19,15 @@ _RESULT_COLOR = {"beat": theme.GREEN, "miss": theme.RED}
 _SHARE_UNITS = ((1e9, "billions"), (1e6, "millions"), (1e3, "thousands"))
 
 
+def _legend_band(title: str, height: int) -> dict:
+    """Title at the top edge and a left-aligned legend in its own band below it (a right-anchored legend
+    on the title line ran into the chart border at 1280 px)."""
+    return dict(title=dict(text=title, yref="container", y=1.0, yanchor="top", pad=dict(t=10)),
+                legend=dict(orientation="h", yref="container", y=1.0 - 34 / height, yanchor="top",
+                            x=0, xanchor="left"),
+                margin=dict(t=74))
+
+
 def _surprise_label(q: EpsQuarter) -> str:
     if q.result == "in line":
         return "in line"
@@ -58,8 +67,8 @@ def eps_chart(quarters: Sequence[EpsQuarter], *, title: str, currency: str | Non
         hi, lo = max(max(vals), 0.0), min(min(vals), 0.0)
         pad = 0.2 * ((hi - lo) or 1.0)
         fig.update_yaxes(range=[lo - (pad if lo < 0 else 0), hi + pad])
-    fig.update_layout(template=theme.TEMPLATE_NAME, height=height, title=dict(text=title), barmode="group",
-                      bargap=0.3, bargroupgap=0.08, hovermode="closest", margin=dict(t=56))
+    fig.update_layout(template=theme.TEMPLATE_NAME, height=height, barmode="group",
+                      bargap=0.3, bargroupgap=0.08, hovermode="closest", **_legend_band(title, height))
     fig.update_yaxes(title_text=f"EPS ({currency or 'N/A'})")
     fig.update_xaxes(type="category", title_text=x_title)
     return fig
@@ -120,8 +129,10 @@ def insider_monthly(monthly: pd.DataFrame, *, title: str, height: int = 300) -> 
                          customdata=[fmt_big(v, decimals=1) for v in monthly["sell_shares"]],
                          hovertemplate=f"%{{x}} {theme.DOWN_ARROW} sold %{{customdata}} shares<extra></extra>"))
     fig.add_hline(y=0, line=dict(color=theme.FAINT, width=1))
-    fig.update_layout(template=theme.TEMPLATE_NAME, height=height, title=dict(text=title), barmode="relative",
-                      bargap=0.3, hovermode="closest", margin=dict(t=56))
+    fig.update_layout(template=theme.TEMPLATE_NAME, height=height, barmode="relative",
+                      bargap=0.3, hovermode="closest", **_legend_band(title, height))
     fig.update_yaxes(title_text=f"Shares ({word})")
-    fig.update_xaxes(type="category")
+    # "Jul '26" x 12 crowds at 1280 px: two-line labels (month over year) keep a clear gap.
+    fig.update_xaxes(type="category", tickvals=x, ticktext=[str(v).replace(" ", "<br>", 1) for v in x],
+                     tickangle=0, title_text="Month")
     return fig

@@ -97,11 +97,13 @@ class RatioContext:
         return _last_col(a_df, key), self.fy_label()
 
     def fy_label(self) -> str:
+        """'FY2025' for the latest fiscal year column ('N/A' without statements)."""
         cols = self.inc.columns if not self.inc.empty else self.cf.columns
         return f"FY{pd.Timestamp(cols[-1]).year}" if len(cols) else "N/A"
 
     # ------------------------------------------------------------ balance sheet
     def bs_latest(self, key: str) -> float | None:
+        """Latest reported value of a balance-sheet line item (annual and quarterly columns merged)."""
         return latest(row(self.bal_all, key))
 
     def bs_avg(self, key: str) -> float | None:
@@ -115,10 +117,12 @@ class RatioContext:
         return (last_v + float(prior.iloc[-1])) / 2 if len(prior) else last_v
 
     def bs_date(self) -> pd.Timestamp | None:
+        """Date of the latest balance sheet (None without one)."""
         return pd.Timestamp(self.bal_all.columns[-1]) if not self.bal_all.empty else None
 
     @property
     def labels(self) -> list[str]:
+        """'FY2022', 'FY2023', … for the annual income-statement columns, oldest first."""
         return [f"FY{pd.Timestamp(c).year}" for c in self.inc.columns]
 
 

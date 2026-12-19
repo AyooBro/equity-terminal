@@ -11,11 +11,12 @@ import pandas as pd
 
 from core.fmt import is_missing
 from core.models import Ratio
-from core.ratio_context import RatioContext
+from core.ratio_context import RatioContext, quote_major
 from core.statements import avg_series, div_series, row, safe_div
 
 GROUPS = ["Valuation", "Profitability", "Growth", "Financial health", "Efficiency", "Dividends"]
 NM_BANK = "n/m for banks/insurers"
+NM_XCCY = "n/m: quote and statement currencies differ"   # Yahoo's estimate currency is ambiguous then (as comps)
 DEFAULT_TAX_RATE = 0.21
 
 
@@ -50,6 +51,7 @@ def ebitda_ttm(ctx: RatioContext) -> tuple[float | None, str]:
 
 
 def ebitda_annual(ctx: RatioContext) -> pd.Series:
+    """Fiscal-year EBITDA (Yahoo's row, else EBIT + D&A)."""
     e = row(ctx.inc, "ebitda")
     alt = row(ctx.inc, "ebit") + row(ctx.inc, "d_and_a")
     return e.fillna(alt)
@@ -63,13 +65,22 @@ def ev_now(ctx: RatioContext) -> float | None:
     return ctx.mcap + debt - (cash or 0.0)
 
 
+def cross_currency(ctx: RatioContext) -> bool:
+    """Quote (major unit) and financial-statement currencies differ, e.g. BP.L quoted in GBp, reporting in USD."""
+    major = quote_major(ctx.quote_ccy)[0]
+    return bool(major and ctx.fin_ccy) and major.upper() != str(ctx.fin_ccy).upper()
+
+
 def ev_hist(ctx: RatioContext) -> pd.Series:
+    """Fiscal-year enterprise values (FY market cap + debt − cash), aligned to the income-statement columns."""
     debt = row(ctx.bal, "total_debt").reindex(ctx.inc.columns)
     cash = row(ctx.bal, "cash_sti").reindex(ctx.inc.columns).fillna(0.0)
     return ctx.mcap_hist.reindex(ctx.inc.columns) + debt - cash
 
 
 def valuation(ctx: RatioContext, info: dict) -> list[Ratio]:
+    """P/E, forward P/E, PEG, P/S, P/B, EV/EBITDA, EV/Sales. Forward P/E and PEG (Yahoo estimates) are n/m
+    across currencies, matching the comps exclusion."""
     g = "Valuation"
     ni, b_ni = ctx.ttm("net_income")
     rev, b_rev = ctx.ttm("revenue")
@@ -78,17 +89,23 @@ def valuation(ctx: RatioContext, info: dict) -> list[Ratio]:
     ev = None if ctx.is_financial else ev_now(ctx)
     mh = ctx.mcap_hist
     ni_a, eq_a = row(ctx.inc, "net_income"), row(ctx.bal, "equity").reindex(ctx.inc.columns)
-    fwd, peg = info.get("forwardPE"), info.get("pegRatio")
+    fwd, peg = _num(info.get("forwardPE")), _num(info.get("pegRatio"))
+    xccy = cross_currency(ctx)
+    fwd_note = NM_XCCY if xccy and fwd is not None else ("n/m: negative forward EPS" if fwd is not None
+                                                          and fwd <= 0 else None)
+    if xccy:
+        fwd, peg = None, None
     out = [
         _ratio(ctx, "pe", "P/E (TTM)", g, safe_div(ctx.mcap, _pos(ni)), basis=b_ni, hib=False,
                hist=div_series(mh, ni_a.where(ni_a > 0)),
                formula="Market cap ÷ net income to common, TTM (= price ÷ diluted EPS)",
                note="n/m: net loss" if ni is not None and ni <= 0 else None),
-        _ratio(ctx, "fwd_pe", "Forward P/E", g, _pos(_num(fwd)), basis="Yahoo est.", hib=False,
-               formula="Price ÷ next-fiscal-year consensus EPS (Yahoo forwardPE)",
-               note="n/m: negative forward EPS" if _num(fwd) is not None and _num(fwd) <= 0 else None),
-        _ratio(ctx, "peg", "PEG", g, _pos(_num(peg)), basis="Yahoo", hib=False,
-               formula="P/E ÷ expected 5-yr EPS growth (Yahoo pegRatio)"),
+        _ratio(ctx, "fwd_pe", "Forward P/E", g, _pos(fwd), basis="Yahoo est.", hib=False,
+               formula="Price ÷ next-fiscal-year consensus EPS (Yahoo forwardPE); n/m when the quote and statement "
+                       "currencies differ, since Yahoo's estimate currency is then ambiguous", note=fwd_note),
+        _ratio(ctx, "peg", "PEG", g, _pos(peg), basis="Yahoo", hib=False,
+               formula="P/E ÷ expected 5-yr EPS growth (Yahoo pegRatio)",
+               note=NM_XCCY if xccy and info.get("pegRatio") is not None else None),
         _ratio(ctx, "ps", "P/S (TTM)", g, safe_div(ctx.mcap, _pos(rev)), basis=b_rev, hib=False,
                hist=div_series(mh, ctx.revenue_annual.where(ctx.revenue_annual > 0)),
                formula="Market cap ÷ revenue, TTM"),
@@ -112,6 +129,7 @@ def valuation(ctx: RatioContext, info: dict) -> list[Ratio]:
 
 
 def profitability(ctx: RatioContext) -> list[Ratio]:
+    """Gross / operating / net margins (TTM), and ROE, ROIC and ROA on average balances."""
     g = "Profitability"
     rev, b_rev = ctx.ttm("revenue")
     rev_a = ctx.revenue_annual
@@ -151,6 +169,7 @@ def profitability(ctx: RatioContext) -> list[Ratio]:
 
 
 def health(ctx: RatioContext) -> list[Ratio]:
+    """Liquidity (current, quick), leverage (D/E, net debt/EBITDA) and interest cover; banks/insurers get NM_BANK."""
     g = "Financial health"
     bank = NM_BANK if ctx.is_financial else None
     ca, cl = ctx.bs_latest("current_assets"), ctx.bs_latest("current_liabilities")
@@ -197,6 +216,7 @@ def health(ctx: RatioContext) -> list[Ratio]:
 
 
 def efficiency(ctx: RatioContext) -> list[Ratio]:
+    """Asset and inventory turnover, days sales outstanding and FCF conversion (TTM flows, average balances)."""
     g = "Efficiency"
     rev, b_rev = ctx.ttm("revenue")
     cogs, _ = ctx.ttm("cogs")
@@ -239,6 +259,7 @@ def fcf_ttm(ctx: RatioContext) -> tuple[float | None, str]:
 
 
 def fcf_annual(ctx: RatioContext) -> pd.Series:
+    """Annual free cash flow per fiscal year (Yahoo FCF, else CFO + capex), aligned to the income columns."""
     return row(ctx.cf, "fcf").fillna(row(ctx.cf, "cfo") + row(ctx.cf, "capex")).reindex(ctx.inc.columns)
 
 

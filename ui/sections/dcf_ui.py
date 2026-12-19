@@ -1,12 +1,11 @@
 """DCF block of the valuation section: scenario toggle, editable drivers, outputs, charts, tables."""
 from __future__ import annotations
 
-import math
 from dataclasses import replace
 
 import streamlit as st
 
-from core import dcf
+from core import dcf, dcf_grid, valuation
 from core.dcf_inputs import Setup
 from core.fmt import fmt_big, fmt_pct, fmt_price
 from core.models import CompanyProfile
@@ -17,16 +16,15 @@ _CFG = {"displayModeBar": False}
 FAR_FROM_MARKET = 1.0     # |upside| above 100%: flag the inputs, not the market
 VERDICT_COLORS = {"undervalued": theme.GREEN, "overvalued": theme.RED, "fairly valued": theme.MUTED}
 LIMITATIONS = ("Model limitations: a DCF is only as good as its inputs (garbage in, garbage out). Small changes "
-               "in WACC and terminal growth move the value a lot — see the heatmaps. Defaults are mechanical "
+               "in WACC and terminal growth move the value a lot{see}. Defaults are mechanical "
                "extrapolations of the company's recent history, not forecasts, and ignore cyclicality, "
                "one-offs, dilution and off-balance-sheet items. Not investment advice.")
 
 
 def _pct_input(col, label: str, key: str, default: float, lo: float, hi: float, help_: str) -> float:
-    """Percent number input. Bounds are rounded to the 0.1 display grid first (inward), then the default is
-    clamped into them, so a rounded default can never fall outside [min, max] (Streamlit would raise)."""
-    lo_p, hi_p = math.ceil(lo * 1000 - 1e-6) / 10, math.floor(hi * 1000 + 1e-6) / 10
-    val = min(max(round(default * 100, 1), lo_p), hi_p)
+    """Percent number input on the 0.1 grid of `valuation.pct_grid` (bounds rounded inward, default clamped
+    into them, so Streamlit never raises; the same rounding the summary uses via `default_assumptions`)."""
+    lo_p, hi_p, val = valuation.pct_grid(default, lo, hi)
     with col:
         v = st.number_input(label, min_value=lo_p, max_value=hi_p, value=val, step=0.5, format="%.1f", key=key,
                             help=help_)
@@ -46,26 +44,28 @@ def _inputs(sym: str, setup: Setup, preset: dcf.Assumptions, scen: str) -> dcf.A
     """Editable drivers, keyed per ticker and scenario so each scenario keeps its own edits."""
     k = f"dcf:{sym}:{scen}:{_reset_counter(sym, scen)}:"
     src, tg_max = setup.sources, dcf.max_terminal_growth(setup.rf)
+    b = valuation.INPUT_BOUNDS
     html_block('<div class="faint">Revenue growth per year (%)</div>')
     cols = st.columns(dcf.YEARS)
-    growth = tuple(_pct_input(cols[i], setup.year_labels[i], f"{k}g{i}", g, -0.5, 1.0, src.get("growth", ""))
+    growth = tuple(_pct_input(cols[i], setup.year_labels[i], f"{k}g{i}", g, *b["growth"], src.get("growth", ""))
                    for i, g in enumerate(preset.growth))
     c = st.columns(5)
-    margin = _pct_input(c[0], "Operating margin, yr 5 (%)", f"{k}m", preset.target_margin, -1.0, 0.8,
+    margin = _pct_input(c[0], "Operating margin, yr 5 (%)", f"{k}m", preset.target_margin, *b["target_margin"],
                         src.get("target_margin", ""))
-    tax = _pct_input(c[1], "Tax rate (%)", f"{k}tax", preset.tax_rate, 0.0, 0.5, src.get("tax_rate", ""))
-    capex = _pct_input(c[2], "Capex % of sales", f"{k}capex", preset.capex_pct, 0.0, 0.6, src.get("capex_pct", ""))
-    wacc = _pct_input(c[3], "WACC (%)", f"{k}wacc", preset.wacc, 0.02, 0.30, "Default: " + src.get("wacc", ""))
-    tg = _pct_input(c[4], "Terminal growth (%)", f"{k}tg", preset.terminal_growth, -0.02, tg_max,
+    tax = _pct_input(c[1], "Tax rate (%)", f"{k}tax", preset.tax_rate, *b["tax_rate"], src.get("tax_rate", ""))
+    capex = _pct_input(c[2], "Capex % of sales", f"{k}capex", preset.capex_pct, *b["capex_pct"],
+                       src.get("capex_pct", ""))
+    wacc = _pct_input(c[3], "WACC (%)", f"{k}wacc", preset.wacc, *b["wacc"], "Default: " + src.get("wacc", ""))
+    tg = _pct_input(c[4], "Terminal growth (%)", f"{k}tg", preset.terminal_growth, b["terminal_growth"][0], tg_max,
                     src.get("terminal_growth", "") + f". Maximum {tg_max * 100:.1f}% (risk-free − 0.5pp).")
     with st.expander("More drivers: D&A, working capital, exit multiple"):
         d = st.columns(3)
-        da = _pct_input(d[0], "D&A % of sales", f"{k}da", preset.da_pct, 0.0, 0.6, src.get("da_pct", ""))
-        nwc = _pct_input(d[1], "Working capital % of added revenue", f"{k}nwc", preset.nwc_pct, -0.5, 0.5,
+        da = _pct_input(d[0], "D&A % of sales", f"{k}da", preset.da_pct, *b["da_pct"], src.get("da_pct", ""))
+        nwc = _pct_input(d[1], "Working capital % of added revenue", f"{k}nwc", preset.nwc_pct, *b["nwc_pct"],
                          src.get("nwc_pct", ""))
         with d[2]:
-            em = st.number_input("Exit EV/EBITDA (x, cross-check)", min_value=0.0, max_value=60.0,
-                                 value=round(float(preset.exit_multiple or 0.0), 1), step=0.5, format="%.1f",
+            em = st.number_input("Exit EV/EBITDA (x, cross-check)", min_value=0.0, max_value=valuation.EXIT_INPUT_MAX,
+                                 value=float(preset.exit_multiple or 0.0), step=0.5, format="%.1f",
                                  key=f"{k}exit", help=src.get("exit_multiple", "No EV/EBITDA available"))
     return replace(preset, growth=growth, target_margin=margin, tax_rate=tax, capex_pct=capex, wacc=wacc,
                    terminal_growth=tg, da_pct=da, nwc_pct=nwc, exit_multiple=em or None)
@@ -103,24 +103,25 @@ def _kpis(res: dcf.Result, fair: float | None, profile: CompanyProfile, ccy: str
 
 def _tg_columns(tg: float, cap: float) -> tuple[list[float], int]:
     """Terminal-growth columns ±1pp around the input, shifted down so none exceeds the hard cap."""
-    cols = dcf.steps(tg, 0.005)
+    cols = dcf_grid.steps(tg, 0.005)
     over = max(cols[-1] - cap, 0.0)
     cols = [round(g - over, 6) for g in cols]
     base = min(range(len(cols)), key=lambda i: abs(cols[i] - tg))
     return cols, base
 
 
-def _heatmaps(a: dcf.Assumptions, sym: str, profile: CompanyProfile, mcap: float, rf: float) -> None:
+def _heatmaps(a: dcf.Assumptions, sym: str, profile: CompanyProfile, mcap: float, rf: float) -> bool:
+    """Both sensitivity heatmaps; False (and a note instead) when every cell is a negative equity value."""
     price, qccy = profile.price, profile.currency
     to_px = lambda grid: [[dcf.per_share(v, mcap, price) for v in line] for line in grid]  # noqa: E731
-    waccs = dcf.steps(a.wacc, 0.01)
+    waccs = dcf_grid.steps(a.wacc, 0.01)
     tgs, tg_base = _tg_columns(a.terminal_growth, dcf.max_terminal_growth(rf))
-    shifts, margins = dcf.steps(0.0, 0.02), dcf.steps(a.target_margin, 0.02)
-    g1, g2 = to_px(dcf.wacc_tg_grid(a, waccs, tgs)), to_px(dcf.growth_margin_grid(a, shifts, margins))
+    shifts, margins = dcf_grid.steps(0.0, 0.02), dcf_grid.steps(a.target_margin, 0.02)
+    g1, g2 = to_px(dcf_grid.wacc_tg_grid(a, waccs, tgs)), to_px(dcf_grid.growth_margin_grid(a, shifts, margins))
     if all(v is None or v <= 0 for line in g1 + g2 for v in line):
         html_block('<div class="card muted">Sensitivity heatmaps not shown: every combination gives a negative '
                    "equity value (terminal cash flow is negative), so the fair value is not meaningful.</div>")
-        return
+        return False
     h1, h2 = st.columns(2)
     with h1:
         st.plotly_chart(val_charts.sens_heatmap(
@@ -137,6 +138,7 @@ def _heatmaps(a: dcf.Assumptions, sym: str, profile: CompanyProfile, mcap: float
             y_title="Growth shift (all years)", base=(2, 2)), width="stretch", config=_CFG)
         caption("Rows shift every year's revenue growth; columns set the year-5 operating margin. "
                 "Shows how much of the value depends on execution.")
+    return True
 
 
 def render_dcf(profile: CompanyProfile, setup: Setup, mcap: float, fin_ccy: str | None) -> dcf.Assumptions | None:
@@ -153,7 +155,7 @@ def render_dcf(profile: CompanyProfile, setup: Setup, mcap: float, fin_ccy: str 
     with top[1]:
         st.button("Reset to defaults", key=f"dcf:{sym}:reset:{scen}", on_click=_bump, args=(sym, scen),
                   help="Restore this scenario's default drivers")
-    preset = dcf.scenario(setup.base, scen, setup.rf)
+    preset = valuation.default_assumptions(setup, scen)   # same grid-rounded drivers the summary quotes
     a = _inputs(sym, setup, preset, scen)
     res = dcf.run(a)
     if res.error:
@@ -184,10 +186,11 @@ def render_dcf(profile: CompanyProfile, setup: Setup, mcap: float, fin_ccy: str 
         st.plotly_chart(val_charts.fcf_bars(setup.hist_labels, setup.hist_fcff, setup.year_labels,
                                             [y.fcff for y in res.years], [y.pv for y in res.years],
                                             title=f"{sym} · Free cash flow to the firm ({fin_ccy})",
-                                            currency=fin_ccy), width="stretch", config=_CFG)
+                                            currency=fin_ccy, height=320),   # same height as the bridge
+                        width="stretch", config=_CFG)
         caption(f"Projected FCFF goes from {fmt_big(res.years[0].fcff)} to {fmt_big(res.years[-1].fcff)} "
                 f"{fin_ccy or ''}; the dotted line is what each year is worth today at {fmt_pct(a.wacc, 1)} WACC.")
-    _heatmaps(a, sym, profile, mcap, setup.rf)
+    shown = _heatmaps(a, sym, profile, mcap, setup.rf)
     html_block('<div class="vgrid">' + dcf_tables.derivation_html(setup, fin_ccy)
                + dcf_tables.wacc_html(setup, a.wacc) + "</div>")
     html_block(dcf_tables.projection_html(res, setup.year_labels, a.revenue0, fin_ccy))
@@ -197,5 +200,6 @@ def render_dcf(profile: CompanyProfile, setup: Setup, mcap: float, fin_ccy: str 
         html_block(dcf_tables.sources_html(setup))
         for n in setup.notes:
             html_block(f'<div class="faint">{esc(n)}</div>')
-    html_block(f'<div class="warn" style="border-color:{theme.GRAY}">{esc(LIMITATIONS)}</div>')
+    see = " — see the heatmaps" if shown else ""
+    html_block(f'<div class="warn" style="border-color:{theme.GRAY}">{esc(LIMITATIONS.format(see=see))}</div>')
     return a

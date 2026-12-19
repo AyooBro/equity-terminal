@@ -1,14 +1,19 @@
 """Sidebar watchlist: add/remove the loaded ticker, click a row to load it (spec §8).
 
 The list lives in st.session_state["watchlist"] (loaded once per session from data/watchlist.json)
-and every change is persisted with core.watchlist.save(). Quotes come from one batched download.
+and every change is persisted with core.watchlist.save(). Quotes come from one batched download of
+unadjusted daily closes; the session keeps the last batch (core.watchlist.QuoteCache) so removing a row
+redraws instantly and adding one downloads only the new symbol.
 """
 from __future__ import annotations
+
+import time
+from datetime import date
 
 import streamlit as st
 
 from core import watchlist as wl
-from core.data import search_tickers
+from core.data import PRICE_TTL_S, search_tickers
 from core.data_watch import WatchQuote, get_watch_quotes
 from core.fmt import fmt_price
 from core.models import CompanyProfile
@@ -18,12 +23,14 @@ from ui.widgets import change_span, esc, html_block, sparkline
 
 STATE_KEY = "watchlist"
 _SAVE_ERR_KEY = "watchlist_save_error"
+_QUOTES_KEY = "watchlist_quotes"         # core.watchlist.QuoteCache of this session's downloads
 # Widget keys owned by ui/sections/search.py (text box and the per-query match selectbox).
 _SEARCH_QUERY_KEY = "query"
 _SEARCH_PICK_PREFIX = "pick::"
 
-_SPARK_TITLE = "1-month daily closes"
-_CHG_TITLE = "Daily change: last close vs previous close (dividend-adjusted daily bars)"
+_SPARK_TITLE = "1-month daily closes (unadjusted)"
+_CHG_TITLE = ("Daily change: last close vs previous close (unadjusted daily closes, the quote header's basis, "
+              "so ex-dividend days match it)")
 _NAME_MAX = 26
 
 _CSS = f"""<style>
@@ -88,8 +95,25 @@ def _short(name: str) -> str:
     return name if len(name) <= _NAME_MAX else name[: _NAME_MAX - 1].rstrip() + "…"
 
 
-def _info_html(entry: wl.Entry, q: WatchQuote | None) -> str:
-    """Price + daily change on top, faint name + sparkline below."""
+def _quotes(symbols: tuple[str, ...]) -> tuple[dict[str, WatchQuote], str | None]:
+    """Quotes for `symbols`: reused from this session's last download when possible (removing a row needs no
+    new download), otherwise only the symbols not fetched yet are downloaded. Returns (quotes, error)."""
+    cache = st.session_state.get(_QUOTES_KEY)
+    now = time.time()
+    have, missing = wl.plan_quotes(cache, symbols, now, PRICE_TTL_S)
+    if not missing:
+        return have, None
+    with st.spinner("Loading watchlist prices…"):
+        res = get_watch_quotes(missing)
+    if not res.ok:                       # not cached in the session: the next rerun retries
+        return {**have, **(res.value or {})}, res.error
+    cache = wl.update_cache(cache, missing, res.value or {}, now, PRICE_TTL_S)
+    st.session_state[_QUOTES_KEY] = cache
+    return {s: cache.quotes[s] for s in symbols if s in cache.quotes}, None
+
+
+def _info_html(entry: wl.Entry, q: WatchQuote | None, lag: date | None = None) -> str:
+    """Price + daily change on top, faint name + sparkline below; `lag` = this row's older last-bar date."""
     name = entry.get("name") or entry["symbol"]
     if q is None:
         px, chg, spark = "N/A", '<span class="faint">N/A</span>', sparkline([], 60, 20, title=_SPARK_TITLE)
@@ -98,9 +122,13 @@ def _info_html(entry: wl.Entry, q: WatchQuote | None) -> str:
         chg = (change_span(None, q.change_pct) if q.change_pct is not None
                else '<span class="faint">N/A</span>')
         spark = sparkline(q.closes, 60, 20, color=theme.BLUE, title=_SPARK_TITLE)
+    label, tip = _short(name), name
+    if lag is not None:
+        label = f"as of {lag:%b %d} · {label}"
+        tip = f"{name}. Last daily bar {lag:%Y-%m-%d}: older than the other rows (no newer close from Yahoo yet)"
     return (f'<div class="wl-info"><span class="wl-px">{esc(px)}</span>'
             f'<span class="wl-chg" title="{esc(_CHG_TITLE)}">{chg}</span>'
-            f'<span class="wl-name faint" title="{esc(name)}">{esc(_short(name))}</span>{spark}</div>')
+            f'<span class="wl-name faint" title="{esc(tip)}">{esc(label)}</span>{spark}</div>')
 
 
 def _add_button(entries: list[wl.Entry], current: CompanyProfile | None) -> None:
@@ -119,6 +147,7 @@ def _add_button(entries: list[wl.Entry], current: CompanyProfile | None) -> None
 
 
 def _rows(entries: list[wl.Entry], quotes: dict[str, WatchQuote], current_sym: str | None) -> None:
+    lags = wl.lagging(quotes)
     with st.container(key="wl_list"):
         for i, entry in enumerate(entries):
             sym = entry["symbol"]
@@ -128,7 +157,7 @@ def _rows(entries: list[wl.Entry], quotes: dict[str, WatchQuote], current_sym: s
                 c1.button(f"{'› ' if active else ''}{sym}", key=f"wl_go::{sym}", type="tertiary",
                           help=f"Load {sym} into the terminal", on_click=_on_load, args=(sym,), disabled=active)
                 with c2:
-                    html_block(_info_html(entry, quotes.get(sym)))
+                    html_block(_info_html(entry, quotes.get(sym), lags.get(sym)))
                 c3.button("✕", key=f"wl_rm_{i}", type="tertiary", help=f"Remove {sym}",
                           on_click=_on_remove, args=(sym,))
 
@@ -146,14 +175,12 @@ def render_sidebar(current: CompanyProfile | None) -> None:
         if not entries:
             html_block('<div class="faint wl-note">Empty. Load a ticker and click ☆ Add to track it here.</div>')
             return
-        with st.spinner("Loading watchlist prices…"):
-            res = get_watch_quotes(tuple(e["symbol"] for e in entries))
-        quotes = res.value or {}
+        quotes, err = _quotes(tuple(e["symbol"] for e in entries))
         _rows(entries, quotes, current.symbol if current else None)
-        if not res.ok:
-            html_block(f'<div class="faint wl-note">Prices unavailable ({esc(res.error)}); showing N/A.</div>')
-        else:
-            stamps = [q.as_of for q in quotes.values() if q.as_of is not None]
-            if stamps:
-                html_block(f'<div class="faint wl-note">Daily closes as of {max(stamps):%Y-%m-%d} · '
-                           f'{len(entries)}/{wl.MAX_ITEMS} saved</div>')
+        if err:
+            html_block(f'<div class="faint wl-note">Prices unavailable ({esc(err)}); showing N/A.</div>')
+        stamps = [q.as_of for q in quotes.values() if q.as_of is not None]
+        if stamps:
+            older = " (rows marked 'as of' are older)" if wl.lagging(quotes) else ""
+            html_block(f'<div class="faint wl-note">Unadjusted daily closes, latest {max(stamps):%Y-%m-%d}{older} · '
+                       f'{len(entries)}/{wl.MAX_ITEMS} saved</div>')

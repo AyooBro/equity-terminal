@@ -181,3 +181,40 @@ def test_forward_pe_excluded_across_currencies():
     s = replace(SUBJ, cross_currency=True)
     imp = implied_price("fwd_pe", s, peers_with("fwd_pe", [10.0, 12.0, 14.0]))
     assert not imp.ok and "currency" in imp.note
+
+
+# ---- review fixes (Phase 6): implausible peer multiples (MSFT auto peers incl. CRWD P/E 2,124x)
+def test_outlier_multiples_left_out_of_stats_but_kept_in_table():
+    peers = [snap("A", pe=20.0, ev_ebitda=15.0), snap("B", pe=30.0, ev_ebitda=20.0),
+             snap("C", pe=40.0, ev_ebitda=25.0), snap("CRWD", pe=2124.0, ev_ebitda=1272.0)]
+    st = peer_stats(peers)
+    assert st.median["pe"] == 30.0 and st.count["pe"] == 3 and st.mean["pe"] == pytest.approx(30.0)
+    assert st.median["ev_ebitda"] == 20.0 and st.outliers == {"pe": ["CRWD 2,124x"], "ev_ebitda": ["CRWD 1,272x"]}
+    rows = table_rows("MSFT", "Microsoft", 3e12, "USD", {}, peers)
+    assert next(r for r in rows if r.symbol == "CRWD").values["pe"] == 2124.0     # still shown
+
+
+@pytest.mark.parametrize("key, cap", [("pe", 150.0), ("fwd_pe", 150.0), ("ev_ebitda", 100.0),
+                                      ("ev_sales", 50.0), ("ps", 50.0), ("pb", 100.0)])
+def test_outlier_caps_per_multiple(key, cap):
+    assert comps.peer_values(peers_with(key, [cap, cap + 0.1]), key) == [cap]    # at the cap is kept
+
+
+def test_outlier_excluded_from_implied_price_with_note():
+    imp = implied_price("pe", SUBJ, peers_with("pe", [10.0, 12.0, 14.0, 16.0, 18.0, 2124.0, 400.0]))
+    assert imp.ok and imp.n == 5 and imp.multiples == pytest.approx((12.0, 14.0, 16.0))
+    assert imp.note == "excluded (outlier, P/E > 150x): P6 2,124x, P7 400x"
+
+
+def test_outlier_note_combines_with_non_positive_note():
+    imp = implied_price("ev_sales", SUBJ, peers_with("ev_sales", [1.0, 2.0, 3.0, -1.0, 80.0]))
+    assert imp.ok and imp.n == 3
+    assert imp.note == "excluded (outlier, EV/Sales > 50x): P5 80x; 1 peer(s) without a positive EV/Sales left out"
+
+
+def test_three_peer_rule_applies_after_outlier_exclusion():
+    imp = implied_price("ev_ebitda", SUBJ, peers_with("ev_ebitda", [15.0, 20.0, 1272.0, 137.0]))
+    assert not imp.ok and imp.n == 2
+    assert imp.note.startswith("excluded: only 2 peer(s) with a plausible positive EV/EBITDA (need 3)")
+    assert "excluded (outlier, EV/EBITDA > 100x): P3 1,272x, P4 137x" in imp.note
+    assert peer_stats(peers_with("ev_ebitda", [15.0, 20.0, 1272.0, 137.0])).median["ev_ebitda"] is None

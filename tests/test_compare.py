@@ -70,7 +70,8 @@ def test_metrics_for_yahoo_shaped_info():
     assert m["de"] == pytest.approx(1.5)                 # percent -> x
     assert m["nd_ebitda"] == pytest.approx(0.5)
     assert m["beta"] == 1.25 and m["mcap"] == 3.5e12
-    assert m["ret_1y"] == pytest.approx(close.iloc[-1] / close.iloc[-253] - 1)
+    start = close.index[-1] - pd.DateOffset(months=12)                  # calendar 1Y, as on the price chart
+    assert m["ret_1y"] == pytest.approx(close.iloc[-1] / close[close.index >= start].iloc[0] - 1)
     assert m["mdd_1y"] == 0.0 and m["vol_1y"] is not None
 
 
@@ -205,7 +206,9 @@ def test_build_table_nan_is_missing_and_metrics_for_odd_info():
 
 def test_price_metrics_needs_most_of_a_year():
     idx = pd.bdate_range("2025-01-01", periods=240, tz=NY)                 # 240 ≥ 0.9 × 252 → computed
-    assert compare.price_metrics(pd.Series(np.linspace(10, 12, 240), index=idx))["ret_1y"] == pytest.approx(0.2)
+    m = compare.price_metrics(pd.Series(np.linspace(10, 12, 240), index=idx))
+    assert m["vol_1y"] is not None and m["mdd_1y"] == 0.0
+    assert m["ret_1y"] is None                       # ~11 calendar months: not a 1-year return
     short = pd.Series(np.linspace(10, 12, 200), index=idx[:200])           # 200 < 227 → N/A
     assert all(v is None for v in compare.price_metrics(short).values())
     falling = pd.Series([100.0, 80.0, 90.0] * 100, index=pd.bdate_range("2025-01-01", periods=300, tz=NY))

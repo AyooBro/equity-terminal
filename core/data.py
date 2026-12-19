@@ -6,6 +6,7 @@ a definitive "symbol not found" IS cached so bad input doesn't hammer Yahoo.
 """
 from __future__ import annotations
 
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any
@@ -30,10 +31,63 @@ MACRO_TICKERS: list[tuple[str, str, str, str]] = [   # key, label, symbol, kind
     ("dxy", "US Dollar Idx", "DX-Y.NYB", "fx"),
 ]
 BENCHMARK = "^GSPC"
+log = logging.getLogger(__name__)
 
 
 class DataUnavailable(Exception):
     """Transient fetch failure; raised inside cached functions so it is not cached."""
+
+
+class PartialData(DataUnavailable):
+    """Some parts of a bundle failed after retries: raised inside the cached function (so the
+    incomplete bundle is NOT cached for an hour) carrying the partial value for the public wrapper."""
+
+    def __init__(self, message: str, value: Any) -> None:
+        super().__init__(message)
+        self.value = value
+
+
+# ---------------------------------------------------------------- shared HTTP session
+# curl_cffi gives each thread its own curl handle; fresh handles resolving DNS at the same time stall
+# 2-8 s on Windows (macro bar, prefetch, any parallel fetch). One session with a shared DNS + TLS-session
+# cache removes the stall. YfData is a process-wide singleton, so installing it covers every yf.Ticker.
+_SESSION: Any = None
+
+
+def yf_session() -> Any:
+    """The shared curl_cffi session (None if it could not be created); pass to yf.download(session=...)."""
+    return _SESSION
+
+
+def _shared_new_session() -> Any:
+    from yfinance._http import new_session
+    return _SESSION if _SESSION is not None else new_session()
+
+
+def ensure_shared_session() -> None:
+    """(Re)install the shared session on yfinance's YfData singleton; silent no-op on any failure.
+
+    yf.download(session=None) swaps a fresh default session into the singleton (stalling in-flight prefetch
+    threads on DNS again), so yfinance.multi's session factory is pointed at the shared session too."""
+    global _SESSION
+    try:
+        from yfinance.data import YfData
+        if _SESSION is None:
+            from curl_cffi import requests as curl_requests
+            from curl_cffi.curl import CurlShare
+            _SESSION = curl_requests.Session(impersonate="chrome",
+                                             curl_share=CurlShare(dns=True, ssl_session=True))
+        data = YfData()
+        if getattr(data, "_session", None) is not _SESSION:
+            YfData(session=_SESSION)
+        import yfinance.multi as yf_multi   # yf.download(session=None) would swap in yfinance's default session
+        if getattr(yf_multi, "new_session", None) is not _shared_new_session:
+            yf_multi.new_session = _shared_new_session
+    except Exception:  # noqa: BLE001 - fall back to yfinance's default session
+        log.debug("shared curl session not installed", exc_info=True)
+
+
+ensure_shared_session()
 
 
 def _now() -> datetime:
@@ -44,6 +98,8 @@ def _now() -> datetime:
 def _yf_search(query: str, limit: int) -> list[dict[str, Any]]:
     res = yf.Search(query, max_results=limit, news_count=0, lists_count=0, recommended=0,
                     include_cb=False, enable_fuzzy_query=True, timeout=10, raise_errors=False)
+    if "quotes" not in (res.response or {}):   # yfinance swallows non-JSON replies into {}: retry, don't cache
+        raise DataUnavailable("search returned no data")
     return list(res.quotes or [])
 
 
@@ -57,7 +113,9 @@ def _search_cached(query: str, limit: int) -> list[SearchMatch]:
         alt = normalize_symbol(query)
         if alt != query.upper():
             alt_res = call_with_retry(_yf_search, alt, limit, retries=1, timeout_s=12)
-            matches = normalize_search(alt_res.value, limit=limit) if alt_res.ok else []
+            if not alt_res.ok:   # a failed alt search is not "no match": don't cache it
+                raise DataUnavailable(alt_res.error)
+            matches = normalize_search(alt_res.value, limit=limit)
     return matches
 
 

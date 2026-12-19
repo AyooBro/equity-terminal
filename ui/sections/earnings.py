@@ -7,6 +7,7 @@ from core.data_events import get_earnings_raw, get_ownership_raw
 from core.earnings import EarningsData, build_earnings
 from core.fmt import currency_symbol, fmt_big, fmt_num, fmt_pct, fmt_price
 from core.models import CompanyProfile
+from core.normalize import NO_COMPANY_DATA_KINDS
 from core.ownership import KIND_LABEL, Holder, InsiderSummary, InsiderTx, OwnershipData, build_ownership
 from core.ratio_context import quote_major
 from ui import event_charts, theme
@@ -20,6 +21,11 @@ table.evt td.k-other {{ color: {theme.MUTED}; }}
 table.evt td.txt {{ min-width: 120px; }}
 table.evt th.txt {{ text-align: left; }}
 </style>"""
+
+
+def _plural(n: int, word: str) -> str:
+    """'1 buy' / '3 buys'."""
+    return f"{n} {word}{'' if n == 1 else 's'}"
 
 
 def _note(text: str) -> None:
@@ -57,7 +63,7 @@ def _next_card(ed: EarningsData, profile: CompanyProfile) -> None:
     cells = [
         kv("Next report", when,
            title=f"Source: Yahoo {nx.source}; exchange-local date ({profile.exchange_tz or 'tz N/A'})"),
-        kv("Countdown", _days(nx.days_until) + (f" · {flag}" if flag else ""),
+        kv("Countdown", _days(nx.days_until), sub=flag or None,
            title="Days from today (exchange time) to the first date of the window"),
         kv("Consensus EPS", fmt_price(nx.eps_avg, ccy), title=f"Analyst average for the quarter, in {unit}"),
         kv("EPS range", rng, title="Lowest – highest analyst estimate"),
@@ -154,8 +160,10 @@ def _summary_row(s: InsiderSummary | None, od: OwnershipData) -> str:
         f'<span style="color:{theme.signed_color(s.net_shares)}">{theme.arrow(s.net_shares)} '
         f'{esc(_shares(abs(s.net_shares)))} shares net {"bought" if s.net_shares > 0 else "sold"}</span>')
     return (f'<div class="kv" title="{esc(vt)}"><span class="kv-k">Last {s.months} months</span>'
-            f'<span class="kv-v">{_side(s.buy_count, "buy", "up", theme.UP_ARROW, s.buy_shares, s.buy_value, od)}'
-            f' · {_side(s.sell_count, "sell", "down", theme.DOWN_ARROW, s.sell_shares, s.sell_value, od)}</span>'
+            f'<span class="kv-v"><span class="kv-line">'
+            f'{_side(s.buy_count, "buy", "up", theme.UP_ARROW, s.buy_shares, s.buy_value, od)}</span>'
+            f'<span class="kv-line">'
+            f'{_side(s.sell_count, "sell", "down", theme.DOWN_ARROW, s.sell_shares, s.sell_value, od)}</span></span>'
             f'<span class="faint">{net}</span></div>')
 
 
@@ -200,8 +208,8 @@ def _insiders(od: OwnershipData, profile: CompanyProfile) -> None:
                                                      "by month (last 12 months)"), width="stretch", config=_CFG)
         word = "bought" if s12.net_shares > 0 else "sold"
         caption(f"Insiders {word} a net {fmt_big(abs(s12.net_shares), decimals=1)} shares over 12 months "
-                f"({s12.buy_count} buys vs {s12.sell_count} sells). Awards, gifts, option exercises and "
-                "company buybacks are excluded.")
+                f"({_plural(s12.buy_count, 'buy')} vs {_plural(s12.sell_count, 'sell')}). Awards, gifts, option "
+                "exercises and company buybacks are excluded.")
     else:
         _faint(["No open-market insider buys or sells in the last 12 months."])
     rows = [t for t in od.transactions if _keep_tx(t)][:TX_ROWS]
@@ -217,7 +225,7 @@ def render(profile: CompanyProfile) -> None:
     """Next earnings card, EPS surprise chart, ownership donut + top holders, insider activity."""
     section_header("earnings", "Earnings, insiders & institutions")
     if profile.is_fund or profile.quote_type in ("INDEX", "ETF", "MUTUALFUND"):
-        _note("Earnings, insider-trading and institutional-holder data do not apply to funds and indices "
+        _note(f"Earnings, insider-trading and institutional-holder data do not apply to {NO_COMPANY_DATA_KINDS} "
               "(Yahoo has none for them).")
         return
     html_block(_CSS)

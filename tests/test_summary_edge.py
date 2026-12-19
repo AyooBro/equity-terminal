@@ -71,13 +71,16 @@ def test_gather_negative_equity_dcf(monkeypatch):
     from core import dcf as dcf_mod
     p = CompanyProfile(symbol="NEG", name="Neg Co", quote_type="EQUITY", price=10.0, market_cap=1e9)
     ctx = SimpleNamespace(mcap=1e9)
+    base = dcf_mod.Assumptions(revenue0=1e9, margin0=-0.2, growth=(0.1,) * 5, target_margin=-0.1, tax_rate=0.21,
+                               capex_pct=0.05, da_pct=0.03, nwc_pct=0.1, wacc=0.1, terminal_growth=0.025,
+                               net_debt=-2e8)
     monkeypatch.setattr(summary_data.valuation, "exit_multiple", lambda *_a: (None, ""))
-    monkeypatch.setattr(summary_data, "build_setup",
-                        lambda *_a: SimpleNamespace(base=SimpleNamespace(wacc=0.1), rf=0.04, error=None))
-    monkeypatch.setattr(dcf_mod, "run", lambda _a: SimpleNamespace(error=None, equity=-5e8, tv_share=None))
+    monkeypatch.setattr(summary_data, "build_setup", lambda *_a: SimpleNamespace(base=base, rf=0.04, error=None))
+    monkeypatch.setattr(dcf_mod, "run", lambda _a: SimpleNamespace(error=None, equity=-5e8, ev=-7e8, tv_share=None))
     gaps: list[str] = []
     d = summary_data._dcf(p, Fundamentals(None, ctx=ctx, ratios=[]), gaps)
-    assert d == {"note": "negative equity value: default DCF not meaningful", "wacc": 0.1} and gaps == []
+    assert d == {"note": "negative equity value: default DCF not meaningful", "wacc": 0.1, "ev_negative": True,
+                 "net_cash": True} and gaps == []
 
 
 def test_short_desc_truncates_on_a_word():

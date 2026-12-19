@@ -73,5 +73,7 @@ def radar(score_map: dict[str, dict[str, float | None]]) -> go.Figure:
                                    linecolor=theme.BORDER, tickfont=axis_font, angle=90),
                    angularaxis=dict(gridcolor=theme.GRID, linecolor=theme.BORDER,
                                     tickfont=dict(size=12, color=theme.TEXT), direction="clockwise")))
-    fig.update_layout(title_text="Factor scores (0–100, higher = better)")
+    # Room around the polar area for the angular labels: the bottom one ("Profitability") sat in the
+    # template's 10 px bottom margin and was clipped; left/right labels need room for their width too.
+    fig.update_layout(title_text="Factor scores (0–100, higher = better)", margin=dict(t=88, b=40, l=70, r=70))
     return fig

@@ -9,6 +9,7 @@ from core.peers import (
     MIN_PEER_CAP,
     PeerSnapshot,
     accept_peer,
+    is_outlier,
     min_peer_cap,
     peer_candidates,
     peer_median,
@@ -43,11 +44,19 @@ BANK_INFO = {
 def test_yahoo_metrics_unit_conversions():
     m = yahoo_metrics(TECH_INFO)
     assert m["de"] == pytest.approx(1.5)                 # percent -> x
-    assert m["div_yield"] == pytest.approx(0.02)         # fraction field, not dividendYield (percent)
+    assert m["div_yield"] == pytest.approx(0.02)         # dividendYield is percent: 2.0 -> 0.02
     assert m["nd_ebitda"] == pytest.approx((10e9 - 2e9) / 4e9)
     assert m["fcf_conv"] == pytest.approx(3e9 / 2.5e9)
     assert m["pe"] == 25.0 and m["gross_margin"] == 0.45 and m["ev_ebitda"] == 18.0
     assert m["rev_growth"] == 0.08 and m["payout"] == 0.3
+
+
+def test_yahoo_metrics_div_yield_prefers_percent_field():
+    # London listing: Yahoo's trailing fraction divides a GBP dividend by a GBp price (100x too small)
+    shel = {"dividendYield": 3.36, "trailingAnnualDividendYield": 0.00043, "currency": "GBp"}
+    assert yahoo_metrics(shel)["div_yield"] == pytest.approx(0.0336)
+    assert yahoo_metrics({"trailingAnnualDividendYield": 0.02})["div_yield"] == pytest.approx(0.02)   # fallback
+    assert yahoo_metrics({"dividendYield": None})["div_yield"] is None
 
 
 def test_yahoo_metrics_financial_services():
@@ -141,6 +150,15 @@ def test_peer_median():
     assert peer_median(peers[:2], "pe") == (None, 2)          # fewer than 3 values: no median
     assert peer_median([_snap("A", 1, pe=10.0)], "pe") == (None, 1)
     assert peer_median(peers, "roe") == (None, 0)
+
+
+def test_peer_median_drops_outlier_multiples():
+    peers = [_snap("A", 1, pe=20.0, roe=5.0), _snap("B", 1, pe=30.0, roe=6.0),
+             _snap("C", 1, pe=40.0, roe=7.0), _snap("CRWD", 1, pe=2124.0, roe=900.0)]
+    assert peer_median(peers, "pe") == (30.0, 3)               # P/E > 150x left out
+    assert peer_median(peers, "roe") == (6.5, 4)               # uncapped metric unchanged
+    assert is_outlier("pe", 150.1) and not is_outlier("pe", 150.0) and not is_outlier("pe", None)
+    assert peer_median(peers[2:], "pe") == (None, 1)
 
 
 @pytest.mark.parametrize("value, median, hib, exp", [

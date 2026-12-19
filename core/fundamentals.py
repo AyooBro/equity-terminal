@@ -42,12 +42,17 @@ def subject_cap_usd(profile: CompanyProfile, ctx: RatioContext | None) -> float 
     return None
 
 
-def load_fundamentals(profile: CompanyProfile, with_peers: bool = True) -> Fundamentals:
-    """Fetch (cached) and compute everything the ratio dashboard and financials need."""
+def load_fundamentals(profile: CompanyProfile) -> Fundamentals:
+    """Fetch (cached) and compute everything the ratio dashboard and financials need.
+
+    Partial fetches (some statements or peer lookups failed) are kept: the partial value is used and the
+    error is listed in `errors`, so the UI shows what arrived plus a note."""
     errors: list[str] = []
     fin_res = get_financials(profile.symbol, profile.financial_currency or profile.currency)
-    if not fin_res.ok or fin_res.value is None:
+    if fin_res.value is None:
         return Fundamentals(None, None, errors=[f"statements: {fin_res.error}"])
+    if fin_res.error:
+        errors.append(f"statements: {fin_res.error}")
     fin = fin_res.value
     if fin.is_empty:
         return Fundamentals(fin, None, errors=["Yahoo has no financial statements for this ticker"])
@@ -68,12 +73,11 @@ def load_fundamentals(profile: CompanyProfile, with_peers: bool = True) -> Funda
     now = pd.Timestamp(datetime.now(timezone.utc)).tz_localize(None)
     ratios = compute_ratios(ctx, info, div_res.value if div_res.ok else None, profile.price, now)
     peers = None
-    if with_peers:
-        peer_res = get_peers(profile.symbol, profile.name, info.get("industryKey"), info.get("sectorKey"),
-                             subject_cap_usd(profile, ctx), limit=PEER_LIMIT)
-        if peer_res.ok and peer_res.value is not None:
-            peers = peer_res.value
-            attach_peers(ratios, yahoo_metrics(info), peers.peers)
-        else:
-            errors.append(f"peers: {peer_res.error}")
+    peer_res = get_peers(profile.symbol, profile.name, info.get("industryKey"), info.get("sectorKey"),
+                         subject_cap_usd(profile, ctx), limit=PEER_LIMIT)
+    if peer_res.value is not None:
+        peers = peer_res.value
+        attach_peers(ratios, yahoo_metrics(info), peers.peers)
+    if peer_res.error:
+        errors.append(f"peers: {peer_res.error}")
     return Fundamentals(fin, ctx, ratios, peers, errors, info)

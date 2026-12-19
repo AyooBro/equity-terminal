@@ -41,14 +41,17 @@ class RecMonth:
 
     @property
     def total(self) -> int:
+        """Number of ratings this month."""
         return sum(self.counts.values())
 
     @property
     def buys(self) -> int:
+        """Strong buy + buy ratings."""
         return self.counts.get("strongBuy", 0) + self.counts.get("buy", 0)
 
     @property
     def sells(self) -> int:
+        """Sell + strong sell ratings."""
         return self.counts.get("sell", 0) + self.counts.get("strongSell", 0)
 
     @property
@@ -58,6 +61,7 @@ class RecMonth:
 
     @property
     def score(self) -> float | None:
+        """Consensus score, 1 = strong buy … 5 = strong sell (None when no ratings)."""
         return consensus_score(self.counts)
 
 
@@ -105,14 +109,17 @@ class AnalystView:
 
     @property
     def current(self) -> RecMonth | None:
+        """This month's distribution (period '0m'), or None."""
         return self.months[0] if self.months and self.months[0].period == "0m" else None
 
     @property
     def has_targets(self) -> bool:
+        """True when any of Yahoo's price targets is present."""
         return any(self.targets.get(k) is not None for k in TARGET_KEYS)
 
     @property
     def has_coverage(self) -> bool:
+        """True when there is any analyst data at all (ratings, targets or rating changes)."""
         return bool(self.months) or self.has_targets or self.has_history
 
 

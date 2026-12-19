@@ -20,8 +20,9 @@ DEFAULT_RETRIES = 3
 DEFAULT_BACKOFF_S = 0.6       # 0.6s, 1.2s, 2.4s ...
 DEFAULT_TIMEOUT_S = 20.0
 
-# One shared pool so a hung call cannot block the Streamlit script thread.
-_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="yf")
+# One shared pool so a hung call cannot block the Streamlit script thread. Sized for the prefetch
+# (~13 jobs) + macro (5) + parallel statements (8) + peer infos (~9): queue time counts toward the timeout.
+_POOL = ThreadPoolExecutor(max_workers=32, thread_name_prefix="yf")
 
 
 @dataclass
@@ -33,6 +34,7 @@ class FetchResult(Generic[T]):
 
     @property
     def ok(self) -> bool:
+        """True when the call succeeded without any error (a partial result has an error)."""
         return self.error is None
 
 

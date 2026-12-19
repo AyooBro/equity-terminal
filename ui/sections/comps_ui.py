@@ -8,7 +8,7 @@ from core.data_fin import get_peer_snapshot
 from core.fmt import fmt_big, fmt_pct, fmt_price, is_missing
 from core.models import CompanyProfile
 from core.normalize import normalize_symbol
-from core.peers import PeerSnapshot, same_company
+from core.peers import OUTLIER_CAPS, PeerSnapshot, is_outlier, same_company
 from core.ratio_context import quote_major
 from ui import theme, val_charts
 from ui.widgets import caption, esc, html_block
@@ -47,20 +47,38 @@ def pick_peers(sym: str, auto: list[PeerSnapshot]) -> list[PeerSnapshot]:
     return out
 
 
+def _cell(r: comps.CompRow, key: str, kind: str) -> str:
+    """One comps-table cell; a peer's implausible multiple gets "†" and a hover saying it is left out."""
+    v = r.values.get(key)
+    if not r.is_target and is_outlier(key, v):
+        return (f'<td title="excluded from the peer median and mean (outlier above {OUTLIER_CAPS[key]:.0f}x)">'
+                f"{esc(_fmt(v, kind))} †</td>")
+    return f"<td>{esc(_fmt(v, kind))}</td>"
+
+
+def outlier_caps_text() -> str:
+    """'P/E > 150x, Fwd P/E > 150x, …' from peers.OUTLIER_CAPS, for the note under the comps table."""
+    labels = {k: lab for k, lab, _ in comps.COLUMNS}
+    return ", ".join(f"{labels.get(k, k)} > {cap:.0f}x" for k, cap in OUTLIER_CAPS.items())
+
+
 def table_html(rows: list[comps.CompRow], stats: comps.Stats) -> str:
+    """Comps table: target row highlighted, then peers, then peer median / mean rows."""
     head = "".join(f"<th>{esc(lab)}</th>" for _, lab, _ in comps.COLUMNS)
     body = []
     for r in rows:
         cls = ' class="tgt"' if r.is_target else ""
-        cells = "".join(f"<td>{esc(_fmt(r.values.get(k), kind))}</td>" for k, _, kind in comps.COLUMNS)
-        name = esc(r.name[:28])
-        body.append(f'<tr{cls}><td><span class="mono">{esc(r.symbol)}</span> <span class="faint">{name}</span></td>'
+        cells = "".join(_cell(r, k, kind) for k, _, kind in comps.COLUMNS)
+        body.append(f'<tr{cls}><td title="{esc(r.name)}"><span class="mono">{esc(r.symbol)}</span>'
+                    f'<span class="faint cmp-name">{esc(r.name)}</span></td>'
                     f"<td>{esc(fmt_big(r.market_cap, decimals=1))} {esc(r.currency or '')}</td>{cells}</tr>")
     for label, d in (("Peer median", stats.median), ("Peer mean", stats.mean)):
         cells = "".join(f"<td>{esc(_fmt(d.get(k), kind))}</td>" for k, _, kind in comps.COLUMNS)
         body.append(f'<tr class="stat"><td>{label}</td><td></td>{cells}</tr>')
-    return (f'<div class="stmt-wrap"><table class="stmt"><thead><tr><th>Company</th><th>Mkt cap</th>{head}</tr>'
-            f'</thead><tbody>{"".join(body)}</tbody></table></div>')
+    # Compact: name on its own (ellipsized) line, headers may wrap; if it still overflows, the wrapper scrolls
+    # horizontally with an edge shadow as the hint (theme .xscroll) and the company column stays pinned.
+    return (f'<div class="stmt-wrap xscroll"><table class="stmt cmp"><thead><tr><th>Company</th><th>Mkt cap</th>'
+            f'{head}</tr></thead><tbody>{"".join(body)}</tbody></table></div>')
 
 
 def implied_html(implied: list[comps.Implied], price: float | None, qccy: str | None) -> str:
@@ -99,7 +117,8 @@ def bars(rows: list[comps.CompRow], stats: comps.Stats, sym: str) -> None:
                                "banks/insurers).</div>")
                     continue
                 st.plotly_chart(val_charts.comps_bar(names, vals, target=sym, median=med, kind=kind,
-                                                     title=f"{lab}", height=90 + 24 * n_ok),
+                                                     title=f"{lab}", height=90 + 24 * n_ok,
+                                                     cap=OUTLIER_CAPS.get(key)),
                                 width="stretch", config=_CFG)
                 tv = rows[0].values.get(key)
                 if is_missing(tv) or med is None:
@@ -122,7 +141,8 @@ def render_comps(profile: CompanyProfile, auto: list[PeerSnapshot], source: str,
     html_block(f'<div class="faint" style="margin:4px 0 8px">Auto peers: {esc(source)}. Peer values are Yahoo\'s '
                f"(negative multiples dropped as not meaningful); {esc(sym)}'s multiples and margins are computed "
                "from statements (TTM), revenue growth is Yahoo's most-recent-quarter YoY for every row. "
-               "Median/mean need 3+ peers.</div>")
+               "Median/mean need 3+ peers. † = implausible multiple, left out of the median, mean and implied "
+               f"prices ({esc(outlier_caps_text())}); bars for such values are hatched and cut off.</div>")
     if len(peers) == 0:
         html_block('<div class="card muted">No peers selected: add tickers above to see comparisons.</div>')
         return []
