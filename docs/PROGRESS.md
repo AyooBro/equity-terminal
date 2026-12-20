@@ -103,3 +103,10 @@
 
 ## Next step
 All six phases are done. Suggested improvements: (1) set `ANTHROPIC_API_KEY` and try Claude mode on 2–3 tickers (watch answer length); (2) DCF capex default that mean-reverts toward D&A × (1 + g) for heavy-investment years; (3) better peer selection (same-country/global peers, outlier-trimmed badge medians); (4) persist the watchlist somewhere durable for the cloud (e.g. browser local storage or a small DB); (5) hide the Tokyo lunch break on intraday charts.
+
+## Deploy (2026-12-20)
+- Live at https://ayoobro-terminal.streamlit.app (Streamlit Community Cloud, repo AyooBro/equity-terminal public, branch main, Python 3.12, no secrets).
+- Added LICENSE (MIT), DISCLAIMER.md, README + footer disclaimer text.
+- Commit history author rewritten to AyooBro's GitHub noreply address before going public.
+- First cloud load cached AAPL as "not found" (empty Ticker.info from Yahoo); added the chart-metadata fallback (`core/info_fallback.py`) and rebooted the app. All sections then rendered.
+

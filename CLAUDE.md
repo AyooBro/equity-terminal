@@ -26,6 +26,7 @@ Python 3.12 venv in `.venv/`, Streamlit 1.68, pandas 3.1, numpy 2.5, Plotly 7.2,
 - Public data functions return `FetchResult(value, error)` and never raise. Transient failures raise `DataUnavailable` *inside* the cached function so they are not cached; "not found" (None) is cached.
 - TTL: prices 300 s, fundamentals/search/news 3600 s. Partial bundles (some statements/event parts failed) raise `PartialData` inside the cached fn and come back uncached as `FetchResult(value=partial, error="partial: …")`.
 - yfinance runs on ONE shared curl session (`data.ensure_shared_session`, DNS/TLS cache; per-thread handles stalled 2–8 s). Pass `session=yf_session()` to `yf.download` (session=None resets yfinance's singleton). Worker threads may call cached data fns but never `st.*` elements.
+- `_info_cached`: when Ticker.info is empty/invalid (Yahoo does this to cloud IPs), `core/info_fallback.py` fills the basics from chart metadata; logged as a warning. A cached "not found" survives a code push: reboot the Streamlit app to clear it.
 - Search: `best_match_index` returns None when every Yahoo hit is fuzzy noise; ticker-shaped queries then load the typed symbol, others get the no-match card. CRYPTOCURRENCY/CURRENCY/FUTURE are `is_fund`-like (no statements).
 - Anthropic key: env `ANTHROPIC_API_KEY`, then `.env`, then `st.secrets` (`summary_ai.api_key`). Never log it.
 - Percentages are stored as fractions (0.012) and formatted at the edge with `fmt_pct`.
