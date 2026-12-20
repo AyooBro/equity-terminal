@@ -15,6 +15,10 @@ def render(fetched_at: datetime | None) -> None:
         "(unofficial; may be delayed or incomplete). "
         f"{as_of}Prices cached 5 min, fundamentals 1 h.<br>"
         "<b>Educational tool, not financial advice.</b> Numbers may contain errors; "
-        "verify before making any investment decision."
+        "verify before making any investment decision.<br>"
+        "Provided &quot;as is&quot;, without warranty of any kind. You use this tool at your own risk and are "
+        "solely responsible for any decision you make with it; the author accepts no liability for any loss. "
+        "<a href='https://github.com/AyooBro/equity-terminal/blob/main/DISCLAIMER.md' target='_blank'>"
+        "Full disclaimer</a>."
         "</div>"
     )

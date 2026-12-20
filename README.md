@@ -8,7 +8,9 @@ analyst-style summary. A sidebar watchlist and a compare mode cover several tick
 ![Tear sheet: header, price chart and summary](docs/screenshots/overview.png)
 
 > **Educational tool, not financial advice.** Data comes from Yahoo Finance through the unofficial `yfinance` library and can
-> be delayed, incomplete or wrong.
+> be delayed, incomplete or wrong. **You use this tool entirely at your own risk and are solely responsible for any decision
+> you make with it.** The software is provided "as is", with no warranty, and the author accepts no liability for any loss.
+> Read the full [DISCLAIMER](DISCLAIMER.md) before using it.
 
 ## Features
 
@@ -157,6 +159,11 @@ docs/                  SPEC.md (spec), PROGRESS.md (decisions log), DATA_NOTES.m
 ```
 
 Design decisions are logged in `docs/PROGRESS.md`; yfinance quirks are in `docs/DATA_NOTES.md`.
+
+## License and disclaimer
+
+Code: [MIT License](LICENSE). Use: subject to the [DISCLAIMER](DISCLAIMER.md): not financial advice, no warranty, no
+liability, and you alone are responsible for how you use it.
 
 ---
 Data: Yahoo Finance via `yfinance`. **Educational tool, not financial advice.**
