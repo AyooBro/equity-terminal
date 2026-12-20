@@ -16,8 +16,9 @@ import streamlit as st
 import yfinance as yf
 
 from core.fetch import FetchResult, call_with_retry
+from core.info_fallback import chart_info, merge_info
 from core.models import CompanyProfile, MacroQuote, PriceData, SearchMatch
-from core.normalize import (last_and_change, normalize_history, normalize_search,
+from core.normalize import (is_info_valid, last_and_change, normalize_history, normalize_search,
                             normalize_symbol, profile_from_info)
 
 PRICE_TTL_S = 5 * 60        # prices: 5 minutes
@@ -135,13 +136,33 @@ def _yf_info(symbol: str) -> dict[str, Any]:
     return yf.Ticker(symbol).info or {}
 
 
+def _yf_chart_info(symbol: str) -> dict[str, Any]:
+    """Ticker.info-shaped basics from the chart endpoint (see core/info_fallback.py)."""
+    t = yf.Ticker(symbol)
+    hist = t.history(period="5d", auto_adjust=True)
+    closes = hist["Close"] if hist is not None and "Close" in hist else None
+    return chart_info(symbol, t.history_metadata, closes)
+
+
 @st.cache_data(ttl=FUNDAMENTALS_TTL_S, show_spinner=False)
 def _info_cached(symbol: str) -> dict[str, Any]:
-    """Raw Ticker.info (shared by the profile, ratios and peers). Transient errors not cached."""
+    """Raw Ticker.info (shared by the profile, ratios and peers). Transient errors not cached.
+
+    When quoteSummary answers empty/invalid (seen from cloud hosts), the chart endpoint's basics
+    are merged in; only if that is empty too is the symbol treated as not found.
+    """
     res = call_with_retry(_yf_info, symbol, retries=3)
-    if not res.ok:
-        raise DataUnavailable(res.error)
-    return dict(res.value or {})
+    info = dict(res.value or {}) if res.ok else {}
+    if is_info_valid(info):
+        return info
+    log.warning("info for %s invalid (%s; %d keys) - trying chart fallback",
+                symbol, res.error or "no error", len(info))
+    fb = call_with_retry(_yf_chart_info, symbol, retries=2)
+    if fb.ok and fb.value:
+        return merge_info(info, fb.value)
+    if not res.ok or not fb.ok:     # transient on either side: don't cache a "not found"
+        raise DataUnavailable(res.error or fb.error or "info unavailable")
+    return info
 
 
 def get_info(symbol: str) -> FetchResult[dict[str, Any]]:
