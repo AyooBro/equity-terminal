@@ -59,6 +59,29 @@ def _dedupe(entries: Iterable[Entry]) -> list[Entry]:
     return out
 
 
+def parse(raw: Any) -> list[Entry]:
+    """Decoded JSON (a list, or {"items": [...]}) -> clean, de-duplicated entries (max MAX_ITEMS)."""
+    if isinstance(raw, dict):            # tolerate {"items": [...]}
+        raw = raw.get("items")
+    if not isinstance(raw, list):
+        return []
+    cleaned = [e for e in (_clean_entry(r) for r in raw) if e is not None]
+    return _dedupe(cleaned)[:MAX_ITEMS]
+
+
+def loads(text: str) -> list[Entry]:
+    """JSON text -> entries; corrupt text -> []."""
+    try:
+        return parse(json.loads(text))
+    except ValueError:
+        return []
+
+
+def dumps(entries: list[Entry]) -> str:
+    """Entries -> the stored JSON text."""
+    return json.dumps(entries, indent=2, ensure_ascii=False)
+
+
 def load(path: Path | str | None = None) -> list[Entry]:
     """Read the watchlist file (default DEFAULT_PATH). Missing / corrupt / wrong-shape file -> []; never raises."""
     path = Path(path) if path else DEFAULT_PATH
@@ -69,12 +92,7 @@ def load(path: Path | str | None = None) -> list[Entry]:
     except (OSError, ValueError) as exc:
         log.warning("watchlist file unreadable (%s): %s", path, exc)
         return []
-    if isinstance(raw, dict):            # tolerate {"items": [...]}
-        raw = raw.get("items")
-    if not isinstance(raw, list):
-        return []
-    cleaned = [e for e in (_clean_entry(r) for r in raw) if e is not None]
-    return _dedupe(cleaned)[:MAX_ITEMS]
+    return parse(raw)
 
 
 def save(entries: list[Entry], path: Path | str | None = None) -> bool:
@@ -83,7 +101,7 @@ def save(entries: list[Entry], path: Path | str | None = None) -> bool:
     tmp = p.with_name(p.name + ".tmp")
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp.write_text(json.dumps(entries, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp.write_text(dumps(entries), encoding="utf-8")
         os.replace(tmp, p)
         return True
     except OSError as exc:

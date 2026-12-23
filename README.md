@@ -28,7 +28,7 @@ analyst-style summary. A sidebar watchlist and a compare mode cover several tick
 | **Earnings & owners** | Next earnings date, EPS actual vs estimate (beat/miss), ownership split, top institutional and fund holders, insider buying and selling. |
 | **News** | Company-relevant headlines with an approximate keyword sentiment tag. |
 | **Analysts** | Rating distribution over five months, price-target range vs price, recent upgrades and downgrades. |
-| **Watchlist** | Sidebar list saved to `data/watchlist.json`. Each row shows price, daily % and a one-month sparkline; click a row to load it. |
+| **Watchlist** | Sidebar list saved to `data/watchlist.json`, or, on the cloud, to a secret GitHub gist (see below). Each row shows price, daily % and a one-month sparkline; click a row to load it. With a passcode set, visitors can view it but only the owner can edit. |
 | **Compare mode** | 2–4 tickers: performance rebased to 100, a side-by-side ratio table with the best value in each row green ▲ and the worst red ▼, and a radar of valuation, growth, profitability and health scores. |
 
 ### Screenshots
@@ -87,8 +87,11 @@ to your Console organization. The model is set once in `core/summary_ai.py` (`MO
 
 Notes for the cloud:
 
-- The watchlist file lives on the app's disk, which Streamlit Community Cloud resets when the app restarts or redeploys, and
-  it is shared by every visitor. Treat it as a demo feature there.
+- Streamlit Community Cloud resets the app's disk on restart, so a watchlist file would be lost. To keep it, add a
+  `[watchlist]` table to the app's Secrets with `github_token` (a fine-grained GitHub token whose only permission is the
+  account permission "Gists: Read and write") and `passcode`. The list then lives in a secret gist named
+  `equity-terminal-watchlist.json` (created on the first save) and is shared by all your devices. Visitors can see it
+  but can only change it after entering the passcode. See `.streamlit/secrets.toml.example`.
 - Yahoo Finance sometimes rate-limits shared cloud IP addresses. The app retries with backoff and shows "Yahoo Finance is not
   responding" instead of crashing; wait a minute and press Enter again.
 
@@ -146,7 +149,7 @@ for four tickers. The offline test suite has 745 tests.
 - Insider and rating-change data are effectively US-only.
 - Ratio-card peer medians use Yahoo's figures for every peer, including extreme ones (a loss-making peer with a 2,000x P/E
   pulls the median up); the comps section trims such outliers, the ratio badges do not.
-- The watchlist is a local JSON file for a single user (see the cloud note above).
+- The watchlist is a single list for one owner (local JSON file, or a secret gist on the cloud; see the cloud note above).
 
 ## Project layout
 

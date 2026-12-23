@@ -30,8 +30,12 @@ def _epoch(value: Any, millis: bool = False) -> int | None:
     return int(secs * 1000) if millis else int(secs)
 
 
-def chart_info(symbol: str, meta: dict[str, Any] | None, closes: pd.Series | None = None) -> dict[str, Any]:
-    """Map chart `history_metadata` (+ recent daily closes) to Ticker.info keys; {} when unusable."""
+def chart_info(symbol: str, meta: dict[str, Any] | None, closes: pd.Series | None = None,
+               shares: float | None = None) -> dict[str, Any]:
+    """Map chart `history_metadata` (+ recent daily closes, + latest share count) to Ticker.info keys.
+
+    {} when unusable. With `shares`, marketCap = shares × price and `_marketCapEstimated` is set.
+    """
     meta = meta or {}
     price = meta.get("regularMarketPrice")
     if price is None:
@@ -61,6 +65,10 @@ def chart_info(symbol: str, meta: dict[str, Any] | None, closes: pd.Series | Non
         "firstTradeDateMilliseconds": _epoch(meta.get("firstTradeDate"), millis=True),
         FALLBACK_SOURCE_KEY: FALLBACK_SOURCE,
     }
+    if shares is not None and shares > 0 and price:
+        out["sharesOutstanding"] = float(shares)
+        out["marketCap"] = float(shares) * float(price)
+        out["_marketCapEstimated"] = True
     return {k: v for k, v in out.items() if v is not None}
 
 

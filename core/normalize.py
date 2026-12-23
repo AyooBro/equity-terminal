@@ -157,6 +157,8 @@ def profile_from_info(symbol: str, info: dict[str, Any] | None, now: datetime | 
         is_financial=bool(industry and industry.startswith(FINANCIAL_INDUSTRY_PREFIXES)),
         is_recent_ipo=bool(first_trade and (now - first_trade).days < RECENT_IPO_DAYS),
         fetched_at=now,
+        basic_only=info.get("_infoSource") == "chart",
+        market_cap_estimated=bool(info.get("_marketCapEstimated")),
     )
     header_fields = ["exchange", "price", "change", "low_52w", "high_52w", "description"]
     header_fields += ["net_assets"] if p.is_fund else ["market_cap", "sector", "industry"]

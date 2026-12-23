@@ -54,21 +54,21 @@ def test_chip_names_the_real_type():
 
 @pytest.mark.parametrize("qt", ["INDEX", "CURRENCY", "FUTURE"])
 def test_size_tile_hidden_without_a_size_measure(qt):
-    assert header._size_tile(profile_from_info("X", info(qt), now=NOW)) == ""
+    assert header._size_row(profile_from_info("X", info(qt), now=NOW)) == ""
 
 
 def test_size_tile_variants():
-    etf = header._size_tile(profile_from_info("SPY", info("ETF", totalAssets=6e11), now=NOW))
+    etf = header._size_row(profile_from_info("SPY", info("ETF", totalAssets=6e11), now=NOW))
     assert "Net assets" in etf and "$600.00B" in etf
-    eq = header._size_tile(profile_from_info("AAPL", info("EQUITY", marketCap=3e12), now=NOW))
+    eq = header._size_row(profile_from_info("AAPL", info("EQUITY", marketCap=3e12), now=NOW))
     assert "Market cap" in eq and "$3.00T" in eq
-    btc = header._size_tile(profile_from_info("BTC-USD", info("CRYPTOCURRENCY", marketCap=9e11), now=NOW))
+    btc = header._size_row(profile_from_info("BTC-USD", info("CRYPTOCURRENCY", marketCap=9e11), now=NOW))
     assert "Market cap" in btc and "Circulating supply" in btc
-    assert "N/A" in header._size_tile(profile_from_info("ETF", info("ETF"), now=NOW))   # fund without AUM
+    assert "N/A" in header._size_row(profile_from_info("ETF", info("ETF"), now=NOW))   # fund without AUM
 
 
 def test_day_range_carries_currency():
-    assert header._day_range(profile_from_info("X", info("EQUITY"), now=NOW)) == "$97.50–101.25"
+    assert header._day_range(profile_from_info("X", info("EQUITY"), now=NOW)) == "$97.50 – 101.25"
     jp = profile_from_info("7203.T", info("EQUITY", currency="JPY"), now=NOW)
     assert header._day_range(jp).startswith("¥97.50")
     p = profile_from_info("X", info("EQUITY", regularMarketDayLow=None), now=NOW)

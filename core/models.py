@@ -58,6 +58,8 @@ class CompanyProfile:
     is_recent_ipo: bool = False          # listed < RECENT_IPO_DAYS ago
     missing: list[str] = field(default_factory=list)   # header fields that were N/A
     fetched_at: datetime | None = None   # UTC
+    basic_only: bool = False             # Yahoo's full profile was empty: basics came from the price feed
+    market_cap_estimated: bool = False   # market cap = latest share count × price (not Yahoo's figure)
 
 
 @dataclass

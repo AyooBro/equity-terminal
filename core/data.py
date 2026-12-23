@@ -7,8 +7,9 @@ a definitive "symbol not found" IS cached so bad input doesn't hammer Yahoo.
 from __future__ import annotations
 
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import pandas as pd
@@ -16,13 +17,15 @@ import streamlit as st
 import yfinance as yf
 
 from core.fetch import FetchResult, call_with_retry
-from core.info_fallback import chart_info, merge_info
+from core.info_fallback import FALLBACK_SOURCE_KEY, chart_info
 from core.models import CompanyProfile, MacroQuote, PriceData, SearchMatch
 from core.normalize import (is_info_valid, last_and_change, normalize_history, normalize_search,
                             normalize_symbol, profile_from_info)
 
 PRICE_TTL_S = 5 * 60        # prices: 5 minutes
 FUNDAMENTALS_TTL_S = 60 * 60  # info / search / fundamentals / news: 1 hour
+THIN_RETRY_S = 3 * 60      # an empty Yahoo profile: basics from the price feed, full profile re-asked after this
+SHARES_LOOKBACK_DAYS = 120
 
 MACRO_TICKERS: list[tuple[str, str, str, str]] = [   # key, label, symbol, kind
     ("spx", "S&P 500", "^GSPC", "index"),
@@ -136,33 +139,71 @@ def _yf_info(symbol: str) -> dict[str, Any]:
     return yf.Ticker(symbol).info or {}
 
 
+def _latest_shares(t: Any) -> float | None:
+    """Latest share count (Yahoo fundamentals timeseries), None if unavailable."""
+    try:
+        start = (_now() - timedelta(days=SHARES_LOOKBACK_DAYS)).date().isoformat()
+        s = t.get_shares_full(start=start)
+        s = pd.to_numeric(s, errors="coerce").dropna() if s is not None else None
+        return float(s.iloc[-1]) if s is not None and len(s) else None
+    except Exception as exc:     # optional extra: never fail the fallback over it
+        log.info("shares lookup failed: %s", exc)
+        return None
+
+
 def _yf_chart_info(symbol: str) -> dict[str, Any]:
-    """Ticker.info-shaped basics from the chart endpoint (see core/info_fallback.py)."""
+    """Ticker.info-shaped basics from the chart endpoint (see core/info_fallback.py); equities also get an
+    estimated market cap from the latest share count."""
     t = yf.Ticker(symbol)
     hist = t.history(period="5d", auto_adjust=True)
     closes = hist["Close"] if hist is not None and "Close" in hist else None
-    return chart_info(symbol, t.history_metadata, closes)
+    meta = t.history_metadata or {}
+    shares = _latest_shares(t) if str(meta.get("instrumentType", "")).upper() == "EQUITY" else None
+    return chart_info(symbol, meta, closes, shares)
+
+
+class _ThinInfo(DataUnavailable):
+    """Ticker.info came back empty/invalid. Raised inside the 1-hour cache so it is never stored there."""
 
 
 @st.cache_data(ttl=FUNDAMENTALS_TTL_S, show_spinner=False)
-def _info_cached(symbol: str) -> dict[str, Any]:
-    """Raw Ticker.info (shared by the profile, ratios and peers). Transient errors not cached.
-
-    When quoteSummary answers empty/invalid (seen from cloud hosts), the chart endpoint's basics
-    are merged in; only if that is empty too is the symbol treated as not found.
-    """
+def _full_info_cached(symbol: str) -> dict[str, Any]:
+    """Yahoo's full Ticker.info; only a valid answer is cached."""
     res = call_with_retry(_yf_info, symbol, retries=3)
-    info = dict(res.value or {}) if res.ok else {}
-    if is_info_valid(info):
-        return info
-    log.warning("info for %s invalid (%s; %d keys) - trying chart fallback",
-                symbol, res.error or "no error", len(info))
-    fb = call_with_retry(_yf_chart_info, symbol, retries=2)
-    if fb.ok and fb.value:
-        return merge_info(info, fb.value)
-    if not res.ok or not fb.ok:     # transient on either side: don't cache a "not found"
-        raise DataUnavailable(res.error or fb.error or "info unavailable")
+    if not res.ok:
+        raise DataUnavailable(res.error)
+    info = dict(res.value or {})
+    if not is_info_valid(info):
+        raise _ThinInfo(f"{len(info)} keys")
     return info
+
+
+@st.cache_data(ttl=THIN_RETRY_S, show_spinner=False)
+def _fallback_info_cached(symbol: str) -> dict[str, Any]:
+    """Chart-endpoint basics, cached briefly; {} = the price feed does not know the symbol either."""
+    fb = call_with_retry(_yf_chart_info, symbol, retries=2)
+    if not fb.ok:
+        raise DataUnavailable(fb.error)
+    return dict(fb.value or {})
+
+
+_thin_until: dict[str, float] = {}    # symbol -> monotonic time before which the full info is not re-asked
+
+
+def _info_cached(symbol: str) -> dict[str, Any]:
+    """Raw Ticker.info (shared by the profile, ratios and peers). Raises DataUnavailable on transient errors.
+
+    Yahoo sometimes answers cloud hosts with an empty profile. Then the chart endpoint's basics are used
+    (marked `_infoSource: chart`) and the full profile is asked again after THIN_RETRY_S, so a thin answer
+    never sticks for the whole hour. An unknown symbol comes back as an empty/invalid dict.
+    """
+    if time.monotonic() >= _thin_until.get(symbol, 0.0):
+        try:
+            return _full_info_cached(symbol)
+        except DataUnavailable as exc:      # thin or failed: fall back, retry the full one later
+            log.warning("info for %s unavailable (%s) - using chart fallback for %ds", symbol, exc, THIN_RETRY_S)
+            _thin_until[symbol] = time.monotonic() + THIN_RETRY_S
+    return _fallback_info_cached(symbol)
 
 
 def get_info(symbol: str) -> FetchResult[dict[str, Any]]:
@@ -174,7 +215,8 @@ def get_info(symbol: str) -> FetchResult[dict[str, Any]]:
 
 
 @st.cache_data(ttl=FUNDAMENTALS_TTL_S, show_spinner=False)
-def _profile_cached(symbol: str) -> CompanyProfile | None:
+def _profile_cached(symbol: str, source: str) -> CompanyProfile | None:
+    """`source` ('full' / 'chart') is only a cache key: a basics-only profile never hides the full one."""
     return profile_from_info(symbol, _info_cached(symbol), now=_now())   # None = not found (cached)
 
 
@@ -184,7 +226,8 @@ def get_profile(symbol: str) -> FetchResult[CompanyProfile]:
     if not sym:
         return FetchResult(value=None, error="not_found")
     try:
-        prof = _profile_cached(sym)
+        source = "chart" if _info_cached(sym).get(FALLBACK_SOURCE_KEY) else "full"
+        prof = _profile_cached(sym, source)
     except DataUnavailable as exc:
         return FetchResult(value=None, error=str(exc))
     return FetchResult(value=prof) if prof else FetchResult(value=None, error="not_found")

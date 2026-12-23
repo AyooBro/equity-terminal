@@ -110,3 +110,8 @@ All six phases are done. Suggested improvements: (1) set `ANTHROPIC_API_KEY` and
 - Commit history author rewritten to AyooBro's GitHub noreply address before going public.
 - First cloud load cached AAPL as "not found" (empty Ticker.info from Yahoo); added the chart-metadata fallback (`core/info_fallback.py`) and rebooted the app. All sections then rendered.
 
+## 2026-12-23
+- Header card redesigned: name + price on one line, then one vertical key/value table (exchange, sector, industry, country, size, volumes, ranges, listed since, About = business description). Stacks on phones, table on the right when the card is >= 760 px wide.
+- Thin cloud info no longer sticks for an hour: basics-only answers are re-asked after 3 min; equities get an estimated market cap.
+- Watchlist can live in a secret GitHub gist (secrets `[watchlist] github_token`, `passcode`); view-only for visitors, owner unlocks with the passcode (10 wrong tries app-wide pause unlocking for 15 min).
+
