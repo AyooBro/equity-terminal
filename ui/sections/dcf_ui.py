@@ -121,7 +121,7 @@ def _heatmaps(a: dcf.Assumptions, sym: str, profile: CompanyProfile, mcap: float
     g1, g2 = to_px(dcf_grid.wacc_tg_grid(a, waccs, tgs)), to_px(dcf_grid.growth_margin_grid(a, shifts, margins))
     if all(v is None or v <= 0 for line in g1 + g2 for v in line):
         html_block('<div class="card muted">Sensitivity heatmaps not shown: every combination gives a negative '
-                   "equity value (terminal cash flow is negative), so the fair value is not meaningful.</div>")
+                   "equity value or a negative long-run cash flow, so the fair value is not meaningful.</div>")
         return False
     h1, h2 = st.columns(2)
     with h1:

@@ -33,6 +33,7 @@ _QUOTES_KEY = "watchlist_quotes"         # core.watchlist.QuoteCache of this ses
 _STORE_KEY = "watchlist_store"           # this session's GistStore (remembers the gist id)
 _LOAD_ERR_KEY = "watchlist_load_error"   # str when the saved list could not be read (editing paused)
 _commit_lock = threading.Lock()          # one read-change-save at a time, app-wide
+_FILE_ERR = "data/watchlist.json is damaged or in use"
 
 _SPARK_TITLE = "1-month daily closes (unadjusted)"
 _CHG_TITLE = ("Daily change: last close vs previous close (unadjusted daily closes, the quote header's basis, "
@@ -84,8 +85,9 @@ def _entries() -> list[wl.Entry]:
     """In-memory copy of the watchlist, read from storage once per session."""
     if STATE_KEY not in st.session_state:
         store = _store()
-        got = store.load() if store else wl.load()
-        st.session_state[_LOAD_ERR_KEY] = (store.last_error or "unknown error") if got is None and store else None
+        got = store.load() if store else wl.load_strict()
+        err = (store.last_error or "unknown error") if store else _FILE_ERR
+        st.session_state[_LOAD_ERR_KEY] = err if got is None else None
         st.session_state[STATE_KEY] = got or []
     return st.session_state[STATE_KEY]
 
@@ -96,16 +98,12 @@ def _commit(change: Callable[[list[wl.Entry]], list[wl.Entry]]) -> None:
         return
     with _commit_lock:        # two tabs adding at once must not drop each other's change
         store = _store()
-        if store is None:
-            new = change(wl.load())
-            ok = wl.save(new)
-        else:
-            fresh = store.load()
-            if fresh is None:
-                st.session_state[_SAVE_ERR_KEY] = store.last_error or True
-                return
-            new = change(fresh)
-            ok = store.save(new)
+        fresh = store.load() if store else wl.load_strict()
+        if fresh is None:                  # unreadable: saving now would replace the whole list
+            st.session_state[_SAVE_ERR_KEY] = (store.last_error if store else _FILE_ERR) or True
+            return
+        new = change(fresh)
+        ok = store.save(new) if store else wl.save(new)
         st.session_state[STATE_KEY] = new
         st.session_state[_SAVE_ERR_KEY] = None if ok else ((store.last_error if store else None) or True)
 

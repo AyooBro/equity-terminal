@@ -9,7 +9,7 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
-from core.fmt import currency_symbol, fmt_pct
+from core.fmt import currency_symbol, fmt_pct, price_decimals
 from ui import theme
 from ui.charts import _local_naive, _rangebreaks
 
@@ -44,7 +44,7 @@ def right_margin(ind: pd.DataFrame) -> int:
     + standoff + the rotated title (~16 px)."""
     cols = [c for c in ("close", "bb_upper", "bb_lower", "sma50", "sma200") if c in ind]
     peak = float(ind[cols].abs().max().max()) if cols and len(ind) else 0.0
-    chars = len(f"{peak:,.2f}") if peak == peak else 6   # NaN-safe
+    chars = len(f"{peak:,.{price_decimals(None, price=peak)}f}") if peak == peak else 6   # NaN-safe
     return max(64, 7 * chars + 30)
 
 
@@ -54,7 +54,8 @@ def indicators_figure(ind: pd.DataFrame, *, symbol: str, currency: str | None, l
     sym, unit = currency_symbol(currency), (f" ({currency})" if currency else "")
     fig = make_subplots(rows=4, cols=1, shared_xaxes=True, vertical_spacing=0.025,
                         row_heights=[0.46, 0.14, 0.18, 0.22])
-    px_hover = sym + "%{y:,.2f}<extra>%{fullData.name}</extra>"
+    dec = price_decimals(symbol, price=ind["close"].max() if len(ind) else None)
+    px_hover = sym + f"%{{y:,.{dec}f}}" + "<extra>%{fullData.name}</extra>"
 
     # Row 1: Bollinger band (upper invisible, lower fills up to it), mid dashed, close, SMAs
     fig.add_trace(go.Scatter(x=x, y=ind["bb_upper"], name="Bollinger upper", mode="lines",
@@ -105,7 +106,7 @@ def indicators_figure(ind: pd.DataFrame, *, symbol: str, currency: str | None, l
                       **_top_legend(780, right=right_margin(ind)))
     fig.update_layout(title_text=f"{symbol} · Technical indicators · {lookback} · daily")
     fig.update_yaxes(automargin=True, title_standoff=6)   # wide MACD ticks (e.g. -10) must not clip the titles
-    fig.update_yaxes(title_text=f"Price{unit}", tickformat=",.2f", side="right", row=1, col=1)
+    fig.update_yaxes(title_text=f"Price{unit}", tickformat=f",.{dec}f", side="right", row=1, col=1)
     fig.update_yaxes(title_text="Volume", tickformat=".2s", side="right", row=2, col=1)
     fig.update_yaxes(title_text="RSI (0–100)", range=[0, 100], tickvals=[30, 50, 70], side="right", row=3, col=1)
     fig.update_yaxes(title_text=f"MACD{unit}", side="right", row=4, col=1)

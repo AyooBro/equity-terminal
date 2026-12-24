@@ -18,6 +18,7 @@ from core.ratio_context import quote_major
 
 PEER_CANDIDATES = 9          # industry rows to try (some fail / are funds)
 MIN_PEERS = 3                # fewer industry peers than this -> top up with sector leaders
+MIN_MULTIPLE = 0.1    # Yahoo sometimes reports ~0.0x (BRK-B P/B 0.001, SKHY P/S): treat as missing
 MIN_PEER_CAP = 2e9           # drop micro-caps, unless the subject itself is small (see min_peer_cap)
 MIN_PEERS_FOR_MEDIAN = 3   # a "median" of 2 is just their mean; too noisy
 IN_LINE_TOLERANCE = 0.05     # within ±5% of the median (relative) = "in line"
@@ -67,6 +68,11 @@ def _div_yield(info: dict[str, Any]) -> float | None:
     return pct / 100.0 if pct is not None else _f(info, "trailingAnnualDividendYield")
 
 
+def _multiple(info: dict[str, Any], key: str) -> float | None:
+    v = _f(info, key)
+    return v if v is not None and v >= MIN_MULTIPLE else None
+
+
 def yahoo_metrics(info: dict[str, Any]) -> dict[str, float | None]:
     """Unitless ratios from Ticker.info, converted to the app's conventions (fractions, x).
 
@@ -88,10 +94,10 @@ def yahoo_metrics(info: dict[str, Any]) -> dict[str, float | None]:
         "pe": _pos(_f(info, "trailingPE")),
         "fwd_pe": _pos(_f(info, "forwardPE")),
         "peg": _pos(_f(info, "pegRatio")),
-        "ps": None if mixed else _pos(_f(info, "priceToSalesTrailing12Months")),
-        "pb": None if mixed else _pos(_f(info, "priceToBook")),
-        "ev_ebitda": None if financial or mixed else _pos(_f(info, "enterpriseToEbitda")),
-        "ev_sales": None if financial or mixed else _pos(_f(info, "enterpriseToRevenue")),
+        "ps": None if mixed else _multiple(info, "priceToSalesTrailing12Months"),
+        "pb": None if mixed else _multiple(info, "priceToBook"),
+        "ev_ebitda": None if financial or mixed else _multiple(info, "enterpriseToEbitda"),
+        "ev_sales": None if financial or mixed else _multiple(info, "enterpriseToRevenue"),
         "gross_margin": None if financial or not gross else gross,
         "op_margin": _f(info, "operatingMargins"),
         "net_margin": _f(info, "profitMargins"),

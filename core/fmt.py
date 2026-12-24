@@ -64,9 +64,13 @@ def _digits(v: float, decimals: int) -> str:
     return f"{whole}.{frac.rstrip('0').ljust(decimals, '0')}" if decimals else whole
 
 
-def price_decimals(symbol: str | None, quote_type: str | None = None) -> int:
-    """4 for exchange rates (EURUSD=X moves in the 4th decimal), 2 otherwise."""
-    return 4 if (quote_type or "").upper() == "CURRENCY" or (symbol or "").upper().endswith("=X") else 2
+def price_decimals(symbol: str | None, quote_type: str | None = None, price: float | None = None) -> int:
+    """Decimal places for prices of this instrument: 4 for exchange rates (EURUSD=X moves in the 4th decimal),
+    2 otherwise. With `price` below 1: enough for 4 significant digits (changes and chart axes of cheap coins)."""
+    base = 4 if (quote_type or "").upper() == "CURRENCY" or (symbol or "").upper().endswith("=X") else 2
+    if is_missing(price) or not 0 < abs(float(price)) < 1:  # type: ignore[arg-type]
+        return base
+    return max(base, min(14, 3 - math.floor(math.log10(abs(float(price))))))  # type: ignore[arg-type]
 
 
 def fmt_price(value: float | None, currency: str | None = None, decimals: int = 2) -> str:
@@ -100,8 +104,7 @@ def fmt_change(abs_change: float | None, pct_change: float | None, decimals: int
         return NA
     parts = []
     if not is_missing(abs_change):
-        a = float(abs_change)  # type: ignore[arg-type]
-        parts.append(f"{'-' if a < 0 else '+'}{_digits(abs(a), decimals)}")
+        parts.append(f"{float(abs_change):+,.{decimals}f}")  # type: ignore[arg-type]
     if not is_missing(pct_change):
         p = fmt_pct(pct_change, decimals, signed=True)
         parts.append(f"({p})" if parts else p)

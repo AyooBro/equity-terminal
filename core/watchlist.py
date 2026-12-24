@@ -105,6 +105,17 @@ def load(path: Path | str | None = None) -> list[Entry]:
     return parse(raw)
 
 
+def load_strict(path: Path | str | None = None) -> list[Entry] | None:
+    """Like `load`, but None when the file exists and cannot be read, so an edit never overwrites it."""
+    try:
+        return parse_strict((Path(path) if path else DEFAULT_PATH).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError) as exc:
+        log.warning("watchlist file unreadable: %s", exc)
+        return None
+
+
 def save(entries: list[Entry], path: Path | str | None = None) -> bool:
     """Atomically write the list (default DEFAULT_PATH; tmp file + os.replace; creates the folder). False on failure."""
     p = Path(path) if path else DEFAULT_PATH

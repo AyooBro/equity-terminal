@@ -13,6 +13,7 @@ import pandas as pd
 
 from core import dcf
 from core.fmt import fmt_pct, is_missing
+from core.info_fallback import FALLBACK_SOURCE_KEY
 from core.ratio_context import RatioContext
 from core.statements import cagr, row, safe_div
 
@@ -196,7 +197,9 @@ def build_setup(ctx: RatioContext, info: dict, rf: float | None, exit_multiple: 
     beta_raw = info.get("beta")
     if is_missing(beta_raw):
         beta = BETA_FALLBACK
-        src["beta"] = ("Yahoo publishes no beta for this stock (often too little history): market beta 1.0 "
+        why = ("Yahoo sent only basic data just now, without this stock's beta" if info.get(FALLBACK_SOURCE_KEY)
+               else "Yahoo publishes no beta for this stock (often too little history)")
+        src["beta"] = (f"{why}: market beta 1.0 "
                        "assumed; the risk card's own weekly beta is not used for WACC")
     else:
         beta = dcf.clamp(float(beta_raw), "beta")

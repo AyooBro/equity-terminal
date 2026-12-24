@@ -22,8 +22,11 @@ _TRIES_KEY = "watchlist_tries"           # times of this session's wrong passcod
 _PASS_KEY = "wl_pass"
 SESSION_LIMIT = 5                        # wrong tries per visitor session before a pause of WINDOW_S
 WINDOW_S = 15 * 60
-BUSY_LIMIT = 10                          # wrong tries app-wide in WINDOW_S: every try then waits BUSY_DELAY_S.
-DELAY_S, BUSY_DELAY_S = 1.0, 3.0         # Never a full stop, or a stranger could lock the owner out.
+# Wrong tries app-wide in WINDOW_S. From then on every try waits BUSY_DELAY_S, and a SHORT passcode (guessable by
+# many parallel sessions) pauses for everyone. A long one is never paused, or strangers could lock the owner out.
+BUSY_LIMIT = 10
+LONG_ENOUGH = 12
+DELAY_S, BUSY_DELAY_S = 1.0, 3.0
 _failures: list[float] = []
 _failures_lock = threading.Lock()
 
@@ -75,8 +78,28 @@ def _recent(times: list[float], now: float) -> list[float]:
     return [t for t in times if now - t < WINDOW_S]
 
 
+def _busy(now: float) -> bool:
+    with _failures_lock:
+        _failures[:] = _recent(_failures, now)
+        return len(_failures) >= BUSY_LIMIT
+
+
+def _take_slot(now: float, short: bool) -> bool | None:
+    """Count this try before it is checked, so parallel tries cannot slip past the limit together.
+    None = refused (short passcode, limit reached); else whether the app is busy with wrong tries."""
+    with _failures_lock:
+        _failures[:] = _recent(_failures, now)[-1000:]
+        busy = len(_failures) >= BUSY_LIMIT
+        if busy and short:
+            return None
+        _failures.append(now)
+        return busy
+
+
 def locked_out(now: float) -> bool:
-    """This session used up its tries (other visitors' mistakes never count here)."""
+    """This session used up its tries, or the passcode is short and somebody is guessing it."""
+    if len(passcode() or "") < LONG_ENOUGH and _busy(now):
+        return True
     return len(_recent(st.session_state.get(_TRIES_KEY, []), now)) >= SESSION_LIMIT
 
 
@@ -87,18 +110,18 @@ def on_unlock() -> None:
     expected = passcode()
     if locked_out(now) or expected is None or not typed:
         return
-    with _failures_lock:
-        _failures[:] = _recent(_failures, now)
-        busy = len(_failures) >= BUSY_LIMIT
+    busy = _take_slot(now, len(expected) < LONG_ENOUGH)
+    if busy is None:
+        return
     time.sleep(BUSY_DELAY_S if busy else DELAY_S)
     if hmac.compare_digest(typed.encode("utf-8"), expected.encode("utf-8")):
         st.session_state[UNLOCKED_KEY] = True
         st.session_state[_BAD_KEY] = False
         st.session_state[_TRIES_KEY] = []
+        with _failures_lock:
+            if now in _failures:           # a correct code is not a failure
+                _failures.remove(now)
         return
-    with _failures_lock:
-        _failures.append(now)
-        del _failures[:-1000]
     st.session_state[_TRIES_KEY] = _recent(st.session_state.get(_TRIES_KEY, []), now) + [now]
     st.session_state[_BAD_KEY] = True
 

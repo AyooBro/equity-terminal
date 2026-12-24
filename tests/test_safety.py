@@ -101,10 +101,21 @@ def test_unlock_and_session_limit(lock):
 
 def test_strangers_cannot_lock_the_owner_out(lock):
     state, box = lock
-    box["secrets"] = {"watchlist": {"passcode": "right"}}
+    box["secrets"] = {"watchlist": {"passcode": "a long passcode"}}
     owner._failures.extend([time.time()] * 500)
-    _try(state, "right")
+    _try(state, "a long passcode")
     assert owner.is_owner() and box["slept"] == [owner.BUSY_DELAY_S]     # slower, never blocked
+
+
+def test_short_passcode_cannot_be_guessed_from_many_sessions(lock):
+    state, box = lock
+    box["secrets"] = {"watchlist": {"passcode": "1234"}}
+    for _ in range(owner.BUSY_LIMIT):
+        state.clear()                                                    # a fresh session per guess
+        _try(state, "0000")
+    state.clear()
+    _try(state, "1234")
+    assert not owner.is_owner()
 
 
 # ---------------------------------------------------------------- watchlist storage
@@ -137,6 +148,20 @@ def test_simultaneous_edits_are_all_kept(monkeypatch):
     for t in ts:
         t.join()
     assert {e["symbol"] for e in store.entries} == {"AAPL", "MSFT", "NVDA", "KO"}
+
+
+def test_unreadable_local_file_is_never_overwritten(monkeypatch, tmp_path):
+    f = tmp_path / "w.json"
+    f.write_text('[{"symbol": "AAPL"},', encoding="utf-8")               # a typo made by hand
+    monkeypatch.setattr(wl, "DEFAULT_PATH", f)
+    monkeypatch.setattr(watchlist, "_store", lambda: None)
+    monkeypatch.setattr(watchlist, "_can_edit", lambda: True)
+    monkeypatch.setattr(watchlist.st, "session_state", {})
+    watchlist._on_add("MSFT", "Microsoft", "USD")
+    assert "AAPL" in f.read_text(encoding="utf-8") and watchlist.st.session_state[watchlist._SAVE_ERR_KEY]
+    f.unlink()
+    watchlist._on_add("MSFT", "Microsoft", "USD")                        # a missing file is simply a new list
+    assert [e["symbol"] for e in wl.load()] == ["MSFT"]
 
 
 @pytest.mark.parametrize("content", ["{broken", '"text"', "", '{"other": 1}'])

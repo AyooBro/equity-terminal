@@ -117,17 +117,20 @@ def test_small_prices_keep_their_digits():
     assert fmt_price(0.00001234, "USD") == "$0.00001234" and fmt_price(0.0042, "USD") == "$0.0042"
     assert fmt_price(0.5, "USD") == "$0.50" and fmt_price(0, "USD") == "$0.00" and fmt_price(1.5, "USD") == "$1.50"
     assert fmt_price(1.08567, "USD", price_decimals("EURUSD=X")) == "$1.0857"
-    assert fmt_change(-0.0003, None) == "-0.0003" and fmt_change(1.234, 0.0045) == "+1.23 (+0.45%)"
+    assert fmt_change(0.0000049, None) == "+0.00" and fmt_change(1.234, 0.0045) == "+1.23 (+0.45%)"
+    assert price_decimals("PEPE-USD", None, 0.00000396) == 9 and price_decimals("X", None, 0.5) == 4
+    assert price_decimals("AAPL", None, 150.0) == 2 and price_decimals("X", None, 0.0) == 2
     assert "+0.0012 (+0.11%)" in change_span(0.0012, 0.0011, decimals=4)
 
 
 def test_multiples_across_currencies_are_dropped():
-    base = {"currency": "USD", "financialCurrency": "JPY", "priceToSalesTrailing12Months": 0.005, "priceToBook": 0.01,
+    base = {"currency": "USD", "financialCurrency": "JPY", "priceToSalesTrailing12Months": 0.5, "priceToBook": 1.1,
             "enterpriseToEbitda": 3.0, "enterpriseToRevenue": 0.4, "trailingPE": 9.0}
     m = yahoo_metrics(base)
     assert [m[k] for k in ("ps", "pb", "ev_ebitda", "ev_sales")] == [None] * 4 and m["pe"] == 9.0
     same = yahoo_metrics({**base, "currency": "GBp", "financialCurrency": "GBP"})
-    assert same["ps"] == 0.005 and same["pb"] == 0.01
+    assert same["ps"] == 0.5 and same["pb"] == 1.1
+    assert yahoo_metrics({"currency": "USD", "financialCurrency": "USD", "priceToBook": 0.001})["pb"] is None   # BRK-B
 
 
 BASE = dcf.Assumptions(revenue0=1000.0, margin0=0.20, growth=(0.10,) * 5, target_margin=0.20, tax_rate=0.25,

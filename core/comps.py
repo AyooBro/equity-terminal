@@ -16,7 +16,7 @@ import statistics
 from dataclasses import dataclass, field
 
 from core.fmt import is_missing
-from core.peers import MIN_PEERS_FOR_MEDIAN, OUTLIER_CAPS, PeerSnapshot, is_outlier
+from core.peers import MIN_MULTIPLE, MIN_PEERS_FOR_MEDIAN, OUTLIER_CAPS, PeerSnapshot, is_outlier
 
 # (key, column label, kind) — keys match Ratio.key / PeerSnapshot.metrics
 COLUMNS: list[tuple[str, str, str]] = [
@@ -28,7 +28,6 @@ MULTIPLES = ("pe", "fwd_pe", "ev_ebitda", "ev_sales", "ps", "pb")
 METHOD_LABELS = {"pe": "P/E", "fwd_pe": "Forward P/E", "ev_ebitda": "EV/EBITDA", "ev_sales": "EV/Sales",
                  "ps": "P/S", "pb": "P/B"}
 EV_METHODS = ("ev_ebitda", "ev_sales")
-MIN_MULTIPLE = 0.1    # Yahoo sometimes reports ~0.0x (currency mix-ups, e.g. SKHY P/S): treat as missing
 
 
 @dataclass
@@ -169,7 +168,7 @@ def _exclusion(key: str, s: SubjectMetrics) -> str | None:
     if key == "fwd_pe" and s.cross_currency:
         return "excluded: Yahoo's forward EPS currency is ambiguous when quote and statement currencies differ"
     if key == "fwd_pe" and (s.fwd_pe is None or s.fwd_pe <= 0):
-        return "excluded: no positive forward P/E for this company"
+        return "excluded: no positive forward P/E available for this company"
     if key == "ev_ebitda" and (s.ebitda is None or s.ebitda <= 0):
         return "excluded: negative or missing EBITDA"
     if key in ("ps", "ev_sales") and (s.revenue is None or s.revenue <= 0):

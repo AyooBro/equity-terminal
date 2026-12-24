@@ -163,7 +163,7 @@ def render(p: CompanyProfile) -> None:
         f'<span class="hdr-price" title="Yahoo regularMarketPrice (last regular-session trade)">'
         f'{esc(fmt_price(p.price, cur, _dec(p)))}</span>'
         '<span title="Price − previous close (Yahoo regularMarketPreviousClose); % = change ÷ previous close">'
-        + change_span(p.change, p.change_pct, "hdr-chg", _dec(p)) + "</span></div>"
+        + change_span(p.change, p.change_pct, "hdr-chg", price_decimals(p.symbol, p.quote_type, p.price)) + "</span></div>"
         + f'<div class="faint hdr2-time">{esc(cur or "currency N/A")} · quote as of '
           f'{esc(fmt_time(p.quote_time, p.exchange_tz))}</div>'
     )

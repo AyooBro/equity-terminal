@@ -5,7 +5,7 @@ import pandas as pd
 import streamlit as st
 
 from core.data import BENCHMARK, get_history
-from core.fmt import fmt_pct
+from core.fmt import fmt_pct, price_decimals
 from core.models import CompanyProfile
 from core.prices import DEFAULT_RANGE, RANGES, align_for_compare, auto_bar, period_return, slice_daily
 from core.technicals import align_to, sma
@@ -65,8 +65,9 @@ def _takeaway(p: CompanyProfile, bars: pd.DataFrame, range_key: str, cmp: pd.Dat
     word = "up" if ret > 0 else "down" if ret < 0 else "flat"
     hi, lo = bars["high"].max(), bars["low"].min()
     span = period_label(daily, range_key) if daily is not None else f"over {range_key}"
+    dec = price_decimals(p.symbol, p.quote_type, hi)
     text = (f"{p.symbol} is {word} {fmt_pct(abs(ret), 1)} {span} "
-            f"(range low {lo:,.2f}, high {hi:,.2f} {p.currency or ''}).")
+            f"(range low {lo:,.{dec}f}, high {hi:,.{dec}f} {p.currency or ''}).")
     if cmp is not None and not cmp.empty:
         diff = (cmp["a"].iloc[-1] - cmp["b"].iloc[-1])
         rel = "outperformed" if diff > 0 else "underperformed"
