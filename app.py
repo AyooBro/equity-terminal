@@ -113,10 +113,10 @@ def _error_card(symbol: str, error: str | None) -> None:
     if error == "not_found":
         html_block(f'<div class="card">Couldn\'t find <b>{esc(symbol)}</b> on Yahoo Finance. '
                    "Check the ticker (non-US listings need a suffix, e.g. <span class='mono'>7203.T</span>, "
-                   "<span class='mono'>SHOP.TO</span>) or search by company name.</div>")
+                   "<span class='mono'>SHOP.TO</span>) or search by company name above.</div>")
     else:
         html_block(f'<div class="card">Yahoo Finance is not responding for <b>{esc(symbol)}</b> '
-                   f'({esc(error)}). Wait a moment and press Enter again.</div>')
+                   f'({esc(error)}). Wait a moment and reload the page.</div>')
 
 
 def _tear_sheet(profile: CompanyProfile) -> None:
@@ -164,10 +164,6 @@ def main() -> None:
         _compare_view()
         return
     symbol = search.render()
-    if not symbol:
-        watchlist.render_sidebar(None)
-        footer.render(None)
-        return
 
     prefetch.start_symbol(symbol)        # no-op when it is the URL ticker warmed above
     holder = st.empty()

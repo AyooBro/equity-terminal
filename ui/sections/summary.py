@@ -10,6 +10,7 @@ from core.fundamentals import Fundamentals
 from core.models import CompanyProfile
 from core.summary import Bullet, Summary, rule_based
 from core.summary_ai import MODEL, api_key, claude_summary
+from ui.sections.watchlist import is_owner
 from core.summary_data import gather
 from ui import theme
 from ui.widgets import esc, guarded, html_block, section_header, skeleton
@@ -83,8 +84,15 @@ def _body(profile: CompanyProfile, metrics: dict) -> None:
 def _draw(profile: CompanyProfile, metrics: dict) -> None:
     sym = profile.symbol
     has_key = api_key() is not None
-    use_ai = st.toggle("Claude mode", key=f"sum_ai:{sym}", disabled=not has_key,
-                       help=_KEY_HELP if has_key else _KEY_HELP + " No key found, so the toggle is disabled.")
+    owner = is_owner()                 # each Claude call is billed to the key's owner: strangers can't run it
+    if not has_key:
+        why = " No key found, so the toggle is disabled."
+    elif not owner:
+        why = " Owner only: unlock editing in the sidebar (the key's owner pays for each call)."
+    else:
+        why = ""
+    use_ai = st.toggle("Claude mode", key=f"sum_ai:{sym}", disabled=not (has_key and owner), help=_KEY_HELP + why)
+    use_ai = use_ai and owner
     if use_ai and has_key:
         payload = json.dumps(metrics, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         with st.spinner(f"Asking Claude ({MODEL})…"):

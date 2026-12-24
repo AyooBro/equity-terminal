@@ -110,6 +110,11 @@ All six phases are done. Suggested improvements: (1) set `ANTHROPIC_API_KEY` and
 - Commit history author rewritten to AyooBro's GitHub noreply address before going public.
 - First cloud load cached AAPL as "not found" (empty Ticker.info from Yahoo); added the chart-metadata fallback (`core/info_fallback.py`) and rebooted the app. All sections then rendered.
 
+## 2026-12-24
+- Cloud watchlist verified live: MSFT added on the phone shows in a fresh browser session (read back from the gist).
+- Search-as-you-type: type a company name, suggestions (name, then ticker, exchange) appear after a 400 ms pause; tap one to load it. Replaces the Enter + dropdown flow.
+- Claude-mode summary is owner-only (needs the watchlist passcode unlocked), so visitors cannot spend the API key. DCF and other inputs stay editable by design: per-visitor, never saved.
+
 ## 2026-12-23
 - Header card redesigned: name + price on one line, then one vertical key/value table (exchange, sector, industry, country, size, volumes, ranges, listed since, About = business description). Stacks on phones, table on the right when the card is >= 760 px wide.
 - Thin cloud info no longer sticks for an hour: basics-only answers are re-asked after 3 min; equities get an estimated market cap.

@@ -19,7 +19,7 @@ import streamlit as st
 
 from core import watchlist as wl
 from core.watch_store import GistStore
-from core.data import PRICE_TTL_S, search_tickers
+from core.data import PRICE_TTL_S
 from core.data_watch import WatchQuote, get_watch_quotes
 from core.fmt import fmt_price
 from core.models import CompanyProfile
@@ -39,9 +39,6 @@ _PASS_KEY = "wl_pass"
 FAIL_LIMIT = 10
 FAIL_WINDOW_S = 15 * 60
 _failures: list[float] = []
-# Widget keys owned by ui/sections/search.py (text box and the per-query match selectbox).
-_SEARCH_QUERY_KEY = "query"
-_SEARCH_PICK_PREFIX = "pick::"
 
 _SPARK_TITLE = "1-month daily closes (unadjusted)"
 _CHG_TITLE = ("Daily change: last close vs previous close (unadjusted daily closes, the quote header's basis, "
@@ -93,11 +90,16 @@ def _passcode() -> str | None:
     return str(code) if code else None
 
 
+def is_owner() -> bool:
+    """True when no passcode is set (local use) or this visitor unlocked with it. Gates paid features too."""
+    return _passcode() is None or bool(st.session_state.get(_UNLOCKED_KEY))
+
+
 def _can_edit() -> bool:
     """Editing needs a readable list (never overwrite one we could not read) and, if set, the passcode."""
     if st.session_state.get(_LOAD_ERR_KEY):
         return False
-    return _passcode() is None or bool(st.session_state.get(_UNLOCKED_KEY))
+    return is_owner()
 
 
 def _locked_out(now: float) -> bool:
@@ -163,17 +165,10 @@ def _on_lock() -> None:
 
 
 def _on_load(symbol: str) -> None:
-    """Point the search bar at `symbol` so the next rerun loads it (search.py reads these keys)."""
+    """Load `symbol` on the next rerun: put it in the URL and empty the search box."""
     st.query_params["t"] = symbol
     st.session_state[search.VIEW_KEY] = search.TEAR_SHEET   # a click in compare mode opens the tear sheet
-    st.session_state[_SEARCH_QUERY_KEY] = symbol
-    pick_key = f"{_SEARCH_PICK_PREFIX}{symbol.lower()}"
-    if pick_key in st.session_state:   # an older choice for this query would win over the symbol: reset it
-        matches = search_tickers(symbol).value or []
-        if any(m.symbol == symbol for m in matches):
-            st.session_state[pick_key] = symbol
-        else:
-            del st.session_state[pick_key]
+    st.session_state[search.QUERY_KEY] = ""
 
 
 # ---------------------------------------------------------------- rendering

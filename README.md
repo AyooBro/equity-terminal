@@ -1,7 +1,7 @@
 # Equity Research Terminal
 
 A single-page, Bloomberg-style equity research tear sheet built with Streamlit, Plotly and yfinance.
-Type a ticker or a company name and press Enter to get one scrolling page with live market data, price charts, key ratios,
+Start typing a company name (or a ticker), tap a suggestion, and get one scrolling page with live market data, price charts, key ratios,
 financial trends, a DCF and comps valuation, technicals and risk, earnings and ownership, news, analyst consensus, and an
 analyst-style summary. A sidebar watchlist and a compare mode cover several tickers at once.
 
@@ -17,7 +17,7 @@ analyst-style summary. A sidebar watchlist and a compare mode cover several tick
 | Area | What you get |
 |---|---|
 | **Macro bar** | S&P 500, Nasdaq, VIX, US 10-year yield (change in basis points), US dollar index. |
-| **Search** | Ticker or company name (typos tolerated), dropdown of matches, friendly "not found" card. The ticker is kept in the URL (`?t=MSFT`), so links can be shared. |
+| **Search** | Search as you type: company name or ticker (typos tolerated), suggestions show the name then the ticker; tap one to load it. The ticker is kept in the URL (`?t=MSFT`), so links can be shared. |
 | **Header card** | Price and daily change, market cap (net assets for funds), volume, 52-week range bar, business description. Flags for funds, banks/insurers, recent IPOs and non-USD currencies. |
 | **Price chart** | Candles or line with volume, ranges 1D to Max, SMA 50/200, S&P 500 overlay rebased to 100. Weekends, holidays and overnight gaps are removed. |
 | **Summary** | An analyst-style write-up: business snapshot, growth, profitability, balance-sheet health, valuation vs peers and vs DCF, technical posture, key risks, what to watch. **Rule-based** by default; with an API key, a **Claude** toggle writes it from the same numbers (see below). |
@@ -93,7 +93,7 @@ Notes for the cloud:
   `equity-terminal-watchlist.json` (created on the first save) and is shared by all your devices. Visitors can see it
   but can only change it after entering the passcode. See `.streamlit/secrets.toml.example`.
 - Yahoo Finance sometimes rate-limits shared cloud IP addresses. The app retries with backoff and shows "Yahoo Finance is not
-  responding" instead of crashing; wait a minute and press Enter again.
+  responding" instead of crashing; wait a minute and reload the page.
 
 ## How the data and the numbers work
 
