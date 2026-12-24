@@ -27,7 +27,7 @@ def _pct_input(col, label: str, key: str, default: float, lo: float, hi: float, 
     lo_p, hi_p, val = valuation.pct_grid(default, lo, hi)
     with col:
         v = st.number_input(label, min_value=lo_p, max_value=hi_p, value=val, step=0.5, format="%.1f", key=key,
-                            help=help_)
+                            help=help_, persist_state="session")   # survives a visit to Compare
     return float(v) / 100.0
 
 
@@ -66,7 +66,8 @@ def _inputs(sym: str, setup: Setup, preset: dcf.Assumptions, scen: str) -> dcf.A
         with d[2]:
             em = st.number_input("Exit EV/EBITDA (x, cross-check)", min_value=0.0, max_value=valuation.EXIT_INPUT_MAX,
                                  value=float(preset.exit_multiple or 0.0), step=0.5, format="%.1f",
-                                 key=f"{k}exit", help=src.get("exit_multiple", "No EV/EBITDA available"))
+                                 key=f"{k}exit", persist_state="session",
+                                 help=src.get("exit_multiple", "No EV/EBITDA available"))
     return replace(preset, growth=growth, target_margin=margin, tax_rate=tax, capex_pct=capex, wacc=wacc,
                    terminal_growth=tg, da_pct=da, nwc_pct=nwc, exit_multiple=em or None)
 
@@ -161,7 +162,7 @@ def render_dcf(profile: CompanyProfile, setup: Setup, mcap: float, fin_ccy: str 
     if res.error:
         html_block(f'<div class="warn">⚠ {esc(res.error)}</div>')
         return None
-    fair = dcf.per_share(res.equity, mcap, profile.price)
+    fair = dcf.per_share(res.equity, mcap, profile.price) if res.meaningful else None   # None -> n/m everywhere
     _kpis(res, fair, profile, fin_ccy)
 
     c1, c2 = st.columns(2)

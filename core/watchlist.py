@@ -77,6 +77,16 @@ def loads(text: str) -> list[Entry]:
         return []
 
 
+def parse_strict(text: str | None) -> list[Entry] | None:
+    """JSON text -> entries, None when it is missing, corrupt or not a list (`loads` calls those empty)."""
+    try:
+        raw = json.loads(text or "")
+    except ValueError:
+        return None
+    items = raw.get("items") if isinstance(raw, dict) else raw
+    return parse(items) if isinstance(items, list) else None
+
+
 def dumps(entries: list[Entry]) -> str:
     """Entries -> the stored JSON text."""
     return json.dumps(entries, indent=2, ensure_ascii=False)

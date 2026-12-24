@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import streamlit as st
 
-from core.data import search_tickers
+from core.data import MAX_QUERY_CHARS, search_tickers
 from core.models import SearchMatch
-from core.normalize import best_match_index, looks_like_symbol, normalize_symbol, quote_type_label
+from core.normalize import best_match_index, clean_symbol, looks_like_symbol, quote_type_label
 from ui import theme
 from ui.widgets import esc, html_block
 
@@ -32,8 +32,8 @@ _CSS = f"""<style>
 
 
 def current_symbol() -> str:
-    """The ticker in the URL (?t=), else the default."""
-    return normalize_symbol(st.query_params.get("t", DEFAULT_SYMBOL)) or DEFAULT_SYMBOL
+    """The ticker in the URL (?t=) when it is ticker-shaped, else the default."""
+    return clean_symbol(st.query_params.get("t", DEFAULT_SYMBOL)) or DEFAULT_SYMBOL
 
 
 def suggestions(matches: list[SearchMatch], query: str) -> list[SearchMatch]:
@@ -64,6 +64,7 @@ def _search_box() -> None:
         st.rerun(scope="app")
 
     query = (st.text_input("Search a company", key=QUERY_KEY, type="search", live=TYPING_PAUSE,
+                           max_chars=MAX_QUERY_CHARS,
                            placeholder="Type a company name, e.g. apple, coca cola, tesla",
                            help="Start typing a company name (or a ticker) and tap a suggestion.",
                            autocomplete="off") or "").strip()
@@ -73,7 +74,7 @@ def _search_box() -> None:
     shown = suggestions(res.value or [], query)
     # "Open XYZ as typed" only when Yahoo has nothing relevant (BTC-USD, GC=F), not for every word ("apple").
     no_hit = best_match_index(res.value or [], query) is None
-    typed = normalize_symbol(query) if no_hit and looks_like_symbol(query) else None
+    typed = clean_symbol(query) if no_hit and looks_like_symbol(query) else None
     with st.container(key="srch_sugg"):
         if typed and not any(m.symbol == typed for m in shown):
             st.button(f"Open `{typed}` as typed", key=f"sg::typed::{typed}", on_click=_on_pick, args=(typed,),

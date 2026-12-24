@@ -70,18 +70,27 @@ def _draw(profile: CompanyProfile, fund: Fundamentals, rf: float | None) -> None
     st.plotly_chart(val_charts.football_field(bars, price=profile.price, currency=profile.currency,
                                               title=f"{sym} · Fair-value ranges vs current price ({profile.currency})"),
                     width="stretch", config=_CFG)
-    caption(_ff_caption(bars, profile.price, profile.currency)
-            + (" DCF left out: its fair value is not meaningful (negative equity) at or around these drivers."
+    shown = football.BANK_METHODS if profile.is_financial else football.FIELD_METHODS
+    dropped = [i.label for i in implied if i.key in shown and i.ok and i.mid is not None and i.mid <= 0]
+    caption(_ff_caption(bars, profile.price, profile.currency, dropped)
+            + (" DCF left out: its fair value is not meaningful (negative equity or long-run cash flow) at or around "
+               "these drivers."
                if dcf_left_out else ""))
 
 
-def _ff_caption(bars: list[football.Bar], price: float | None, ccy: str | None) -> str:
-    """Where the price sits relative to the valuation midpoints."""
+def _ff_caption(bars: list[football.Bar], price: float | None, ccy: str | None,
+                dropped: list[str] | None = None) -> str:
+    """Where the price sits relative to the valuation midpoints. `dropped`: comps methods whose midpoint is not
+    positive (debt above the implied enterprise value); they are named, never silently left out."""
     mids = [b for b in bars if b.mid is not None]
     if not price or not mids:
         return "Bars show low–high fair-value ranges; the dashed line is today's price."
     above = [b.label for b in mids if b.mid > price]
     below = [b.label for b in mids if b.mid <= price]
+    if dropped:
+        return (f"Midpoints above today's {fmt_price(price, ccy)}: {', '.join(above) or 'none'}; at or below: "
+                f"{', '.join(below) or 'none'}. {', '.join(dropped)} comps point to no value left for shareholders "
+                "(net debt exceeds the implied enterprise value).")
     if not below:
         return f"Every method's midpoint is above today's {fmt_price(price, ccy)}: the range points to upside."
     if not above:

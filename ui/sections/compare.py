@@ -8,7 +8,7 @@ from core import compare
 from core.data import get_history, get_info, get_profile
 from core.fmt import fmt_big, fmt_num, fmt_pct, is_missing
 from core.models import CompanyProfile
-from core.normalize import normalize_symbol
+from core.normalize import clean_symbol
 from core.ratio_context import quote_major
 from ui import compare_charts, theme
 from ui.widgets import caption, esc, html_block, section_header, skeleton
@@ -34,7 +34,7 @@ def _parse(raw: object) -> list[str]:
     items = raw if isinstance(raw, list) else str(raw or "").split(",")
     out: list[str] = []
     for s in items:
-        sym = normalize_symbol(str(s))
+        sym = clean_symbol(str(s))
         if sym and sym not in out:
             out.append(sym)
     return out[:compare.MAX_TICKERS]

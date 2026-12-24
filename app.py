@@ -7,7 +7,7 @@ from typing import Any, Callable
 import streamlit as st
 
 st.set_page_config(page_title="Equity Research Terminal", page_icon="📈", layout="wide",
-                   initial_sidebar_state="expanded")
+                   initial_sidebar_state="auto")
 
 from core import prefetch  # noqa: E402  (set_page_config must run first)
 from core import watchlist as wl  # noqa: E402

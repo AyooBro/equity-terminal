@@ -128,7 +128,7 @@ def risks(m: dict, bank: bool) -> list[Bullet]:
         add(f"Revenue is shrinking ({_pct(rv)} last fiscal year).", "neg",
             "Statements: latest fiscal-year revenue ÷ prior fiscal year − 1")
     ev_fy = _v(g, "eps_fy")
-    if ev_fy is not None and ev_fy <= T["eps_slump"]:
+    if ev_fy is not None and -GROWTH_CAP <= ev_fy <= T["eps_slump"]:
         add(f"Earnings per share fell {_pct(abs(ev_fy), False)} last fiscal year.", "neg",
             f"Statements: latest FY diluted EPS ÷ prior FY − 1; flagged at ≤ {_pct(T['eps_slump'])}")
     nm = _v(p, "net_margin", "v")

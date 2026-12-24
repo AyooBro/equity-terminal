@@ -96,9 +96,12 @@ def exit_multiple(peers: list[PeerSnapshot], ratios: list[Ratio]) -> tuple[float
 
 
 def fair_value(a: dcf.Assumptions, mcap: float | None, price: float | None) -> float | None:
-    """Per-share DCF value (None when the model cannot run)."""
+    """Per-share DCF value (None when the model cannot run; ≤ 0 when its result is not meaningful)."""
     res = dcf.run(a)
-    return None if res.error else dcf.per_share(res.equity, mcap, price)
+    if res.error:
+        return None
+    v = dcf.per_share(res.equity, mcap, price)
+    return v if v is None or res.meaningful else min(v, 0.0)
 
 
 def dcf_range(a: dcf.Assumptions, mcap: float | None, price: float | None,

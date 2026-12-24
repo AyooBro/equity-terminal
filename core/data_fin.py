@@ -2,7 +2,8 @@
 
 Same contract as core/data.py: public functions return FetchResult and never raise;
 transient failures raise DataUnavailable inside the cached function (not cached),
-while "no data" (empty frames, e.g. ETFs) is a normal cached value. When only SOME parts fail
+while "no data" (empty frames, e.g. ETFs) comes back as EmptyAnswer and is kept for minutes only, because
+yfinance also returns empty frames when a request failed. When only SOME parts fail
 after retries, PartialData carries the partial value out of the cached function: the wrapper
 returns it with error "partial: ..." and the next rerun retries (not cached for an hour).
 Statements and peer-candidate infos are fetched in parallel; an earlier "parallel is slower" finding
@@ -18,14 +19,20 @@ import streamlit as st
 import yfinance as yf
 
 from core.data import FUNDAMENTALS_TTL_S, DataUnavailable, PartialData, _info_cached, _now, get_info
-from core.fetch import FetchResult, call_with_retry
+from core.fetch import BriefCache, FetchResult, call_with_retry
+from core.info_fallback import FALLBACK_SOURCE_KEY
 from core.models import STATEMENT_KINDS, Financials
-from core.normalize import is_info_valid, normalize_symbol
+from core.normalize import clean_symbol, is_info_valid, normalize_symbol
 from core.peers import (MIN_PEERS, PEER_CANDIDATES, PeerSet, PeerSnapshot, accept_peer, min_peer_cap,
-                        peer_candidates, snapshot_from_info)
+                        peer_candidates, same_company, snapshot_from_info)
 from core.statements import clean_statement
 
 _GETTERS = {"income": "get_income_stmt", "balance": "get_balance_sheet", "cashflow": "get_cashflow"}
+_BRIEF = BriefCache()       # empty answers
+
+
+class EmptyAnswer(PartialData):
+    """Nothing (or no yearly statement) came back without an error: maybe true, maybe a hidden failure."""
 
 
 # ---------------------------------------------------------------- statements
@@ -44,7 +51,7 @@ def _fetch_statement(job: tuple[str, str], symbol: str) -> FetchResult[pd.DataFr
     return call_with_retry(_yf_statement, symbol, job[0], job[1], retries=2, timeout_s=15)
 
 
-@st.cache_data(ttl=FUNDAMENTALS_TTL_S, show_spinner=False)
+@st.cache_data(ttl=FUNDAMENTALS_TTL_S, show_spinner=False, max_entries=150)
 def _financials_cached(symbol: str, currency: str | None) -> Financials:
     """All statements; DataUnavailable if every fetched frame is empty after errors, PartialData if some failed."""
     fin = Financials(symbol=symbol, currency=currency, fetched_at=_now())
@@ -61,6 +68,8 @@ def _financials_cached(symbol: str, currency: str | None) -> Financials:
         raise DataUnavailable(f"statements unavailable ({failed[0]})")
     if failed:
         raise PartialData(f"{len(failed)} of {len(_STMT_JOBS)} statements failed ({failed[0]})", fin)
+    if any(fin.annual[k].empty for k in STATEMENT_KINDS):
+        raise EmptyAnswer("a yearly statement is empty", fin)
     return fin
 
 
@@ -68,8 +77,14 @@ def get_financials(symbol: str, currency: str | None) -> FetchResult[Financials]
     """Annual, quarterly and TTM statements. `currency` = the filer's financialCurrency.
 
     Some statements failed -> value = the partial Financials (failed frames empty), error = "partial: ..."."""
+    sym = normalize_symbol(symbol)
+    if (kept := _BRIEF.get(("statements", sym, currency))) is not None:
+        return FetchResult(value=kept)
     try:
-        return FetchResult(value=_financials_cached(normalize_symbol(symbol), currency))
+        return FetchResult(value=_financials_cached(sym, currency))
+    except EmptyAnswer as exc:
+        _BRIEF.put(("statements", sym, currency), exc.value)
+        return FetchResult(value=exc.value)
     except PartialData as exc:
         return FetchResult(value=exc.value, error=f"partial: {exc}")
     except DataUnavailable as exc:
@@ -82,21 +97,27 @@ def _yf_dividends(symbol: str) -> pd.Series:
     return s if isinstance(s, pd.Series) else pd.Series(dtype=float)
 
 
-@st.cache_data(ttl=FUNDAMENTALS_TTL_S, show_spinner=False)
+@st.cache_data(ttl=FUNDAMENTALS_TTL_S, show_spinner=False, max_entries=300)
 def _dividends_cached(symbol: str) -> pd.Series:
     res = call_with_retry(_yf_dividends, symbol, retries=2, timeout_s=15)
     if not res.ok:
         raise DataUnavailable(res.error)
     s = res.value
     if s is None or len(s) == 0:
-        return pd.Series(dtype=float)
+        raise EmptyAnswer("no dividends", pd.Series(dtype=float))
     return pd.to_numeric(s, errors="coerce").astype(float).dropna().sort_index()
 
 
 def get_dividends(symbol: str) -> FetchResult[pd.Series]:
     """Split-adjusted cash dividends per share (quote currency), tz-aware index; empty if none."""
+    sym = normalize_symbol(symbol)
+    if (kept := _BRIEF.get(("dividends", sym))) is not None:
+        return FetchResult(value=kept)
     try:
-        return FetchResult(value=_dividends_cached(normalize_symbol(symbol)))
+        return FetchResult(value=_dividends_cached(sym))
+    except EmptyAnswer as exc:
+        _BRIEF.put(("dividends", sym), exc.value)
+        return FetchResult(value=exc.value)
     except DataUnavailable as exc:
         return FetchResult(value=None, error=str(exc))
 
@@ -106,7 +127,7 @@ def _yf_close_unadjusted(symbol: str) -> pd.DataFrame:
     return yf.Ticker(symbol).history(period="10y", interval="1d", auto_adjust=False)
 
 
-@st.cache_data(ttl=FUNDAMENTALS_TTL_S, show_spinner=False)
+@st.cache_data(ttl=FUNDAMENTALS_TTL_S, show_spinner=False, max_entries=200)
 def _close_cached(symbol: str) -> pd.Series:
     res = call_with_retry(_yf_close_unadjusted, symbol, retries=2,
                           is_empty=lambda df: df is None or df.empty)
@@ -143,7 +164,9 @@ def get_fx_series(from_ccy: str, to_ccy: str) -> FetchResult[pd.Series]:
 def _yf_top_companies(kind: str, key: str) -> pd.DataFrame:
     obj = yf.Industry(key) if kind == "industry" else yf.Sector(key)
     top = obj.top_companies
-    return top if isinstance(top, pd.DataFrame) else pd.DataFrame()
+    if not isinstance(top, pd.DataFrame) or top.empty:    # yfinance hides a failed request as None
+        raise DataUnavailable(f"no company list for {key}")
+    return top
 
 
 def _yf_group_name(kind: str, key: str) -> str:
@@ -173,13 +196,17 @@ def _collect(kind: str, key: str, symbol: str, name: str | None, min_cap: float,
             failed.append(f"{sym}: {info_res.error}")
             continue
         info: dict[str, Any] = info_res.value or {}
+        if info.get(FALLBACK_SOURCE_KEY):       # basics only: no multiples to compare, ask again later
+            failed.append(f"{sym}: full profile not available")
+            continue
         snap = snapshot_from_info(sym, info) if is_info_valid(info) else None
-        if snap is not None and accept_peer(snap, symbol, name, min_cap):
+        if snap is not None and accept_peer(snap, symbol, name, min_cap) and not any(
+                same_company(snap.symbol, snap.name, c.symbol, c.name) for c in chosen):   # GOOGL and GOOG: one peer
             chosen.append(snap)
     return True
 
 
-@st.cache_data(ttl=FUNDAMENTALS_TTL_S, show_spinner=False)
+@st.cache_data(ttl=FUNDAMENTALS_TTL_S, show_spinner=False, max_entries=200)
 def _peers_cached(symbol: str, name: str | None, industry_key: str | None, sector_key: str | None,
                   min_cap: float, limit: int) -> PeerSet:
     chosen: list[PeerSnapshot] = []
@@ -222,13 +249,15 @@ def get_peers(symbol: str, name: str | None, industry_key: str | None, sector_ke
 
 def get_peer_snapshot(symbol: str) -> FetchResult[PeerSnapshot]:
     """PeerSnapshot for a manually added peer; value None (no error) when it is not an operating company."""
-    sym = normalize_symbol(symbol)
+    sym = clean_symbol(symbol)
     if not sym:
-        return FetchResult(value=None, error="empty symbol")
+        return FetchResult(value=None, error="not a ticker")
     try:
         info = _info_cached(sym)
     except DataUnavailable as exc:
         return FetchResult(value=None, error=str(exc))
     if not is_info_valid(info):
         return FetchResult(value=None, error="not_found")
+    if info.get(FALLBACK_SOURCE_KEY):
+        return FetchResult(value=None, error="full profile not available right now")
     return FetchResult(value=snapshot_from_info(sym, info))

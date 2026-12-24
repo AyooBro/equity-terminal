@@ -120,7 +120,7 @@ def test_empty_bundles_never_raise():
 def test_stale_calendar_ignored_for_date():
     cal = {"Earnings Date": [date(2026, 10, 1)], "Earnings Average": 1.0}
     ed = build_earnings(Raw(calendar=cal, dates=AAPL_DATES), tz="America/New_York", currency="USD", now=NOW)
-    assert ed.next.date == date(2027, 1, 28) and ed.next.eps_avg == 1.0
+    assert ed.next.date == date(2027, 1, 28) and ed.next.eps_avg == 2.92   # not the old quarter's 1.0
 
 
 def test_eps_chart_colors_and_labels():
@@ -142,7 +142,7 @@ def test_eps_chart_colors_and_labels():
 def test_stale_calendar_estimate_flag_reset_and_utc_date_replaced_by_local():
     cal = {"Earnings Date": [date(2026, 10, 1)], "Is Earnings Date Estimate": True, "Earnings Average": 1.0}
     ed = build_earnings(Raw(calendar=cal), tz="America/New_York", currency="USD", now=NOW)
-    assert ed.next.date is None and ed.next.is_estimate is None
+    assert ed.next is None      # a past report's date and consensus say nothing about the next one
     # ASX pre-open report: 2027-02-18 08:00 Sydney = 2027-02-17 21:00 UTC; yfinance calendar gives the UTC date
     dates = _dates([("2027-02-17 21:00Z", 1.5, np.nan)])
     cal = {"Earnings Date": [date(2027, 2, 17)], "Is Earnings Date Estimate": False}

@@ -6,7 +6,7 @@ stacks in one column; wider, the identity/price block sits left of the table.
 """
 from __future__ import annotations
 
-from core.fmt import currency_symbol, fmt_big, fmt_num, fmt_price
+from core.fmt import currency_symbol, fmt_big, fmt_price, price_decimals
 from core.models import CompanyProfile
 from core.normalize import NON_COMPANY_TYPES, quote_type_label, range_position
 from core.ratio_context import quote_major
@@ -98,11 +98,15 @@ def _size_row(p: CompanyProfile) -> str:
     return ""                      # indices, currencies, futures: no size measure
 
 
+def _dec(p: CompanyProfile) -> int:
+    return price_decimals(p.symbol, p.quote_type)
+
+
 def _day_range(p: CompanyProfile) -> str:
     """'$134.57 – 140.39' (currency on the low end, like prev close), else N/A."""
     if p.day_low is None or p.day_high is None:
         return "N/A"
-    return f"{fmt_price(p.day_low, p.currency)} – {fmt_num(p.day_high)}"
+    return f"{fmt_price(p.day_low, p.currency, _dec(p))} – {fmt_price(p.day_high, None, _dec(p))}"
 
 
 def _range_row(p: CompanyProfile) -> str:
@@ -111,7 +115,7 @@ def _range_row(p: CompanyProfile) -> str:
     if pos is None:
         return _row("52-week range", "N/A")
     pct = pos * 100
-    value = (f"{esc(fmt_price(p.low_52w, p.currency))} – {esc(fmt_num(p.high_52w))}"
+    value = (f"{esc(fmt_price(p.low_52w, p.currency, _dec(p)))} – {esc(fmt_price(p.high_52w, None, _dec(p)))}"
              f'<div class="hrng"><div class="hrng-fill" style="width:{pct:.1f}%"></div>'
              f'<div class="hrng-dot" style="left:calc({pct:.1f}% - 1px)"></div></div>')
     return _row("52-week range", value, "Yahoo fiftyTwoWeekLow – fiftyTwoWeekHigh; marker = current price",
@@ -139,7 +143,7 @@ def _table(p: CompanyProfile) -> str:
         _size_row(p),
         _row("Volume", fmt_big(p.volume), "Regular-market volume, latest session"),
         _row("Avg volume", fmt_big(p.avg_volume), "Average daily volume (3 months)"),
-        _row("Prev close", fmt_price(p.prev_close, cur), "Yahoo regularMarketPreviousClose"),
+        _row("Prev close", fmt_price(p.prev_close, cur, _dec(p)), "Yahoo regularMarketPreviousClose"),
         _row("Day range", _day_range(p), "Yahoo regularMarketDayLow – regularMarketDayHigh (latest session)"),
         _range_row(p),
         _row("Listed since", f"{p.first_trade:%b %Y}" if p.first_trade else "N/A",
@@ -157,9 +161,9 @@ def render(p: CompanyProfile) -> None:
         f'<div style="margin-top:6px">{_chips(p)}</div>'
         '<div class="hdr2-px">'
         f'<span class="hdr-price" title="Yahoo regularMarketPrice (last regular-session trade)">'
-        f'{esc(fmt_price(p.price, cur))}</span>'
+        f'{esc(fmt_price(p.price, cur, _dec(p)))}</span>'
         '<span title="Price − previous close (Yahoo regularMarketPreviousClose); % = change ÷ previous close">'
-        + change_span(p.change, p.change_pct, "hdr-chg") + "</span></div>"
+        + change_span(p.change, p.change_pct, "hdr-chg", _dec(p)) + "</span></div>"
         + f'<div class="faint hdr2-time">{esc(cur or "currency N/A")} · quote as of '
           f'{esc(fmt_time(p.quote_time, p.exchange_tz))}</div>'
     )

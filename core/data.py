@@ -2,7 +2,8 @@
 
 Public functions return FetchResult objects and never raise. Transient failures are
 NOT cached (the cached inner function raises, which st.cache_data does not store);
-a definitive "symbol not found" IS cached so bad input doesn't hammer Yahoo.
+a definitive "symbol not found" is cached for a few minutes so bad input doesn't hammer Yahoo.
+Every cache has max_entries: one process serves all visitors, so memory must stay bounded.
 """
 from __future__ import annotations
 
@@ -17,15 +18,21 @@ import streamlit as st
 import yfinance as yf
 
 from core.fetch import FetchResult, call_with_retry
-from core.info_fallback import FALLBACK_SOURCE_KEY, chart_info
+from core.info_fallback import chart_info
 from core.models import CompanyProfile, MacroQuote, PriceData, SearchMatch
-from core.normalize import (is_info_valid, last_and_change, normalize_history, normalize_search,
+from core.normalize import (clean_symbol, is_info_valid, last_and_change, normalize_history, normalize_search,
                             normalize_symbol, profile_from_info)
+from core.yf_session import (DataUnavailable, PartialData, chart_status, ensure_shared_session, statement_currency,
+                             yf_session)
+
+__all__ = ["DataUnavailable", "PartialData", "ensure_shared_session", "yf_session"]   # re-exported
 
 PRICE_TTL_S = 5 * 60        # prices: 5 minutes
 FUNDAMENTALS_TTL_S = 60 * 60  # info / search / fundamentals / news: 1 hour
 THIN_RETRY_S = 3 * 60      # an empty Yahoo profile: basics from the price feed, full profile re-asked after this
 SHARES_LOOKBACK_DAYS = 120
+MAX_QUERY_CHARS = 60        # longer search text is cut (it is a cache key)
+FETCHED_KEY = "_fetchedAt"  # when Yahoo really answered, kept inside the cached info dict
 
 MACRO_TICKERS: list[tuple[str, str, str, str]] = [   # key, label, symbol, kind
     ("spx", "S&P 500", "^GSPC", "index"),
@@ -36,62 +43,6 @@ MACRO_TICKERS: list[tuple[str, str, str, str]] = [   # key, label, symbol, kind
 ]
 BENCHMARK = "^GSPC"
 log = logging.getLogger(__name__)
-
-
-class DataUnavailable(Exception):
-    """Transient fetch failure; raised inside cached functions so it is not cached."""
-
-
-class PartialData(DataUnavailable):
-    """Some parts of a bundle failed after retries: raised inside the cached function (so the
-    incomplete bundle is NOT cached for an hour) carrying the partial value for the public wrapper."""
-
-    def __init__(self, message: str, value: Any) -> None:
-        super().__init__(message)
-        self.value = value
-
-
-# ---------------------------------------------------------------- shared HTTP session
-# curl_cffi gives each thread its own curl handle; fresh handles resolving DNS at the same time stall
-# 2-8 s on Windows (macro bar, prefetch, any parallel fetch). One session with a shared DNS + TLS-session
-# cache removes the stall. YfData is a process-wide singleton, so installing it covers every yf.Ticker.
-_SESSION: Any = None
-
-
-def yf_session() -> Any:
-    """The shared curl_cffi session (None if it could not be created); pass to yf.download(session=...)."""
-    return _SESSION
-
-
-def _shared_new_session() -> Any:
-    from yfinance._http import new_session
-    return _SESSION if _SESSION is not None else new_session()
-
-
-def ensure_shared_session() -> None:
-    """(Re)install the shared session on yfinance's YfData singleton; silent no-op on any failure.
-
-    yf.download(session=None) swaps a fresh default session into the singleton (stalling in-flight prefetch
-    threads on DNS again), so yfinance.multi's session factory is pointed at the shared session too."""
-    global _SESSION
-    try:
-        from yfinance.data import YfData
-        if _SESSION is None:
-            from curl_cffi import requests as curl_requests
-            from curl_cffi.curl import CurlShare
-            _SESSION = curl_requests.Session(impersonate="chrome",
-                                             curl_share=CurlShare(dns=True, ssl_session=True))
-        data = YfData()
-        if getattr(data, "_session", None) is not _SESSION:
-            YfData(session=_SESSION)
-        import yfinance.multi as yf_multi   # yf.download(session=None) would swap in yfinance's default session
-        if getattr(yf_multi, "new_session", None) is not _shared_new_session:
-            yf_multi.new_session = _shared_new_session
-    except Exception:  # noqa: BLE001 - fall back to yfinance's default session
-        log.debug("shared curl session not installed", exc_info=True)
-
-
-ensure_shared_session()
 
 
 def _now() -> datetime:
@@ -107,7 +58,7 @@ def _yf_search(query: str, limit: int) -> list[dict[str, Any]]:
     return list(res.quotes or [])
 
 
-@st.cache_data(ttl=FUNDAMENTALS_TTL_S, show_spinner=False)
+@st.cache_data(ttl=FUNDAMENTALS_TTL_S, show_spinner=False, max_entries=500)
 def _search_cached(query: str, limit: int) -> list[SearchMatch]:
     res = call_with_retry(_yf_search, query, limit, retries=2, timeout_s=12)
     if not res.ok:
@@ -125,7 +76,7 @@ def _search_cached(query: str, limit: int) -> list[SearchMatch]:
 
 def search_tickers(query: str, limit: int = 8) -> FetchResult[list[SearchMatch]]:
     """Ticker / company-name search. Empty query -> empty list."""
-    q = (query or "").strip()
+    q = (query or "").strip()[:MAX_QUERY_CHARS]
     if not q:
         return FetchResult(value=[])
     try:
@@ -155,18 +106,29 @@ def _yf_chart_info(symbol: str) -> dict[str, Any]:
     """Ticker.info-shaped basics from the chart endpoint (see core/info_fallback.py); equities also get an
     estimated market cap from the latest share count."""
     t = yf.Ticker(symbol)
-    hist = t.history(period="5d", auto_adjust=True)
+    hist = t.history(period="5d", auto_adjust=False)    # unadjusted: the previous close must match the quote's basis
     closes = hist["Close"] if hist is not None and "Close" in hist else None
     meta = t.history_metadata or {}
-    shares = _latest_shares(t) if str(meta.get("instrumentType", "")).upper() == "EQUITY" else None
-    return chart_info(symbol, meta, closes, shares)
+    if meta.get("regularMarketPrice") is None:   # yfinance hides errors: tell "unknown ticker" from an outage
+        code = chart_status(symbol)
+        if code not in (200, 400, 404, 422):
+            raise DataUnavailable(f"price feed answered HTTP {code}")
+        return {}
+    equity = str(meta.get("instrumentType", "")).upper() == "EQUITY"
+    info = chart_info(symbol, meta, closes, _latest_shares(t) if equity else None)
+    if equity and info:
+        try:
+            info["financialCurrency"] = statement_currency(symbol)
+        except Exception as exc:  # noqa: BLE001 - without it the statement sections stay hidden (never guessed)
+            log.info("statement currency lookup failed: %s", exc)
+    return {k: v for k, v in info.items() if v is not None}
 
 
 class _ThinInfo(DataUnavailable):
     """Ticker.info came back empty/invalid. Raised inside the 1-hour cache so it is never stored there."""
 
 
-@st.cache_data(ttl=FUNDAMENTALS_TTL_S, show_spinner=False)
+@st.cache_data(ttl=FUNDAMENTALS_TTL_S, show_spinner=False, max_entries=500)
 def _full_info_cached(symbol: str) -> dict[str, Any]:
     """Yahoo's full Ticker.info; only a valid answer is cached."""
     res = call_with_retry(_yf_info, symbol, retries=3)
@@ -175,19 +137,21 @@ def _full_info_cached(symbol: str) -> dict[str, Any]:
     info = dict(res.value or {})
     if not is_info_valid(info):
         raise _ThinInfo(f"{len(info)} keys")
+    info[FETCHED_KEY] = _now()
     return info
 
 
-@st.cache_data(ttl=THIN_RETRY_S, show_spinner=False)
+@st.cache_data(ttl=THIN_RETRY_S, show_spinner=False, max_entries=500)
 def _fallback_info_cached(symbol: str) -> dict[str, Any]:
     """Chart-endpoint basics, cached briefly; {} = the price feed does not know the symbol either."""
     fb = call_with_retry(_yf_chart_info, symbol, retries=2)
     if not fb.ok:
         raise DataUnavailable(fb.error)
-    return dict(fb.value or {})
+    return {**fb.value, FETCHED_KEY: _now()} if fb.value else {}
 
 
 _thin_until: dict[str, float] = {}    # symbol -> monotonic time before which the full info is not re-asked
+_MAX_THIN = 1000
 
 
 def _info_cached(symbol: str) -> dict[str, Any]:
@@ -202,34 +166,35 @@ def _info_cached(symbol: str) -> dict[str, Any]:
             return _full_info_cached(symbol)
         except DataUnavailable as exc:      # thin or failed: fall back, retry the full one later
             log.warning("info for %s unavailable (%s) - using chart fallback for %ds", symbol, exc, THIN_RETRY_S)
+            if len(_thin_until) >= _MAX_THIN:
+                _thin_until.clear()
             _thin_until[symbol] = time.monotonic() + THIN_RETRY_S
     return _fallback_info_cached(symbol)
 
 
 def get_info(symbol: str) -> FetchResult[dict[str, Any]]:
     """Raw Ticker.info dict ({} or a tiny dict for unknown symbols; check is_info_valid)."""
+    sym = clean_symbol(symbol)
+    if not sym:
+        return FetchResult(value={})
     try:
-        return FetchResult(value=_info_cached(normalize_symbol(symbol)))
+        return FetchResult(value=_info_cached(sym))
     except DataUnavailable as exc:
         return FetchResult(value=None, error=str(exc))
-
-
-@st.cache_data(ttl=FUNDAMENTALS_TTL_S, show_spinner=False)
-def _profile_cached(symbol: str, source: str) -> CompanyProfile | None:
-    """`source` ('full' / 'chart') is only a cache key: a basics-only profile never hides the full one."""
-    return profile_from_info(symbol, _info_cached(symbol), now=_now())   # None = not found (cached)
 
 
 def get_profile(symbol: str) -> FetchResult[CompanyProfile]:
-    """Header-card profile. error='not_found' for unknown symbols."""
-    sym = normalize_symbol(symbol)
+    """Header-card profile (cheap: built from the cached info). error='not_found' for unknown symbols."""
+    sym = clean_symbol(symbol)
     if not sym:
         return FetchResult(value=None, error="not_found")
     try:
-        source = "chart" if _info_cached(sym).get(FALLBACK_SOURCE_KEY) else "full"
-        prof = _profile_cached(sym, source)
+        info = _info_cached(sym)
     except DataUnavailable as exc:
         return FetchResult(value=None, error=str(exc))
+    prof = profile_from_info(sym, info, now=_now())
+    if prof is not None and info.get(FETCHED_KEY) is not None:
+        prof.fetched_at = info[FETCHED_KEY]         # when Yahoo answered, not when this page was drawn
     return FetchResult(value=prof) if prof else FetchResult(value=None, error="not_found")
 
 
@@ -246,7 +211,7 @@ def _history(symbol: str, period: str, interval: str) -> PriceData:
     return PriceData(symbol=symbol, interval=interval, df=normalize_history(res.value), fetched_at=_now())
 
 
-@st.cache_data(ttl=PRICE_TTL_S, show_spinner=False)
+@st.cache_data(ttl=PRICE_TTL_S, show_spinner=False, max_entries=100)
 def _history_cached(symbol: str, period: str, interval: str) -> PriceData:
     return _history(symbol, period, interval)
 
@@ -270,7 +235,7 @@ def _macro_one(spec: tuple[str, str, str, str]) -> MacroQuote:
     return MacroQuote(key, label, symbol, last, chg, pct, kind, as_of=ts)
 
 
-@st.cache_data(ttl=PRICE_TTL_S, show_spinner=False)
+@st.cache_data(ttl=PRICE_TTL_S, show_spinner=False, max_entries=1)
 def _macro_cached() -> tuple[list[MacroQuote], datetime]:
     with ThreadPoolExecutor(max_workers=len(MACRO_TICKERS)) as pool:
         quotes = list(pool.map(_macro_one, MACRO_TICKERS))

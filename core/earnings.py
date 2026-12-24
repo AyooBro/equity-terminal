@@ -193,6 +193,8 @@ def next_earnings(raw: EarningsRaw, tz: str | None, currency: str | None, now: d
                 start, source, is_est = local, "earnings dates", None
             elif end is None and abs((local - start).days) <= 1:
                 start = local   # calendar dates are UTC dates; prefer the exchange-local date of the same event
+    if parsed and parsed[-1] < today:
+        cal = {}        # that report is out: its consensus must not be shown for the next one
     eps_avg = _num(cal.get("Earnings Average"))
     if start is None and eps_avg is None:
         return None

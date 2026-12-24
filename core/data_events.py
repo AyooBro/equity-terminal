@@ -22,7 +22,7 @@ import streamlit as st
 import yfinance as yf
 
 from core.data import FUNDAMENTALS_TTL_S, DataUnavailable, PartialData, _now
-from core.fetch import FetchResult, call_with_retry
+from core.fetch import BriefCache, FetchResult, call_with_retry
 from core.normalize import normalize_symbol
 
 # yfinance logs "HTTP Error 404 ... No fundamentals data found" for ETFs/indices; that is a normal empty result.
@@ -30,6 +30,11 @@ logging.getLogger("yfinance").setLevel(logging.CRITICAL)
 
 EARNINGS_DATES_LIMIT = 16   # ~4 years of quarterly reports (Yahoo max is 100)
 NEWS_COUNT = 40
+_BRIEF = BriefCache()       # answers with an empty main part: maybe true, maybe an error yfinance hid
+
+
+class _Thin(PartialData):
+    """No part failed, but a main part is empty: kept for minutes instead of an hour."""
 
 
 @dataclass
@@ -86,16 +91,26 @@ def _parts(symbol: str, getters: dict[str, Callable[[yf.Ticker], Any]]) -> tuple
     return out, errors
 
 
-def _complete(bundle: Any) -> Any:
-    """Return a bundle with no failed parts; raise PartialData (not cached) when some parts failed."""
+def _complete(bundle: Any, main: tuple[str, ...]) -> Any:
+    """Return a bundle with no failed parts; raise PartialData (not cached) when some parts failed, _Thin when
+    one of the `main` parts (those every covered company has) came back empty."""
     if bundle.errors:
         raise PartialData("; ".join(bundle.errors), bundle)
+    if any(len(getattr(bundle, name)) == 0 for name in main):
+        raise _Thin("empty part", bundle)
     return bundle
 
 
 def _guard(fn: Callable[[str], Any], symbol: str) -> FetchResult:
+    sym = normalize_symbol(symbol)
+    key = (getattr(fn, "__name__", str(fn)), sym)
+    if (kept := _BRIEF.get(key)) is not None:
+        return FetchResult(value=kept)
     try:
-        return FetchResult(value=fn(normalize_symbol(symbol)))
+        return FetchResult(value=fn(sym))
+    except _Thin as exc:
+        _BRIEF.put(key, exc.value)
+        return FetchResult(value=exc.value)
     except PartialData as exc:
         return FetchResult(value=exc.value, error=f"partial: {exc}")
     except DataUnavailable as exc:
@@ -103,7 +118,7 @@ def _guard(fn: Callable[[str], Any], symbol: str) -> FetchResult:
 
 
 # ---------------------------------------------------------------- earnings
-@st.cache_data(ttl=FUNDAMENTALS_TTL_S, show_spinner=False)
+@st.cache_data(ttl=FUNDAMENTALS_TTL_S, show_spinner=False, max_entries=200)
 def _earnings_cached(symbol: str) -> EarningsRaw:
     got, errors = _parts(symbol, {
         "calendar": lambda t: t.calendar,
@@ -112,7 +127,8 @@ def _earnings_cached(symbol: str) -> EarningsRaw:
     })
     cal = got.get("calendar")
     return _complete(EarningsRaw(calendar=dict(cal) if isinstance(cal, dict) else {}, dates=_frame(got.get("dates")),
-                                 history=_frame(got.get("history")), errors=errors, fetched_at=_now()))
+                                 history=_frame(got.get("history")), errors=errors, fetched_at=_now()),
+                     ("calendar", "dates"))
 
 
 def get_earnings_raw(symbol: str) -> FetchResult[EarningsRaw]:
@@ -121,7 +137,7 @@ def get_earnings_raw(symbol: str) -> FetchResult[EarningsRaw]:
 
 
 # ---------------------------------------------------------------- ownership + insiders
-@st.cache_data(ttl=FUNDAMENTALS_TTL_S, show_spinner=False)
+@st.cache_data(ttl=FUNDAMENTALS_TTL_S, show_spinner=False, max_entries=200)
 def _ownership_cached(symbol: str) -> OwnershipRaw:
     got, errors = _parts(symbol, {
         "major": lambda t: t.major_holders,
@@ -131,7 +147,7 @@ def _ownership_cached(symbol: str) -> OwnershipRaw:
     })
     return _complete(OwnershipRaw(**{k: _frame(got.get(k)) for k in
                                      ("major", "institutional", "mutualfund", "insider_tx")},
-                                  errors=errors, fetched_at=_now()))
+                                  errors=errors, fetched_at=_now()), ("major",))
 
 
 def get_ownership_raw(symbol: str) -> FetchResult[OwnershipRaw]:
@@ -145,24 +161,32 @@ def _yf_news(symbol: str, count: int) -> list[dict]:
     return list(items) if isinstance(items, list) else []
 
 
-@st.cache_data(ttl=FUNDAMENTALS_TTL_S, show_spinner=False)
+@st.cache_data(ttl=FUNDAMENTALS_TTL_S, show_spinner=False, max_entries=200)
 def _news_cached(symbol: str, count: int) -> list[dict]:
     res = call_with_retry(_yf_news, symbol, count, retries=2, timeout_s=15)
     if not res.ok:
         raise DataUnavailable(res.error)
-    return res.value or []
+    if not res.value:
+        raise _Thin("no news", [])
+    return res.value
 
 
 def get_news_raw(symbol: str, count: int = NEWS_COUNT) -> FetchResult[list[dict]]:
     """Raw news items ({'id', 'content': {...}}), unsorted; [] when none."""
+    sym = normalize_symbol(symbol)
+    if (kept := _BRIEF.get(("news", sym, count))) is not None:
+        return FetchResult(value=kept)
     try:
-        return FetchResult(value=_news_cached(normalize_symbol(symbol), count))
+        return FetchResult(value=_news_cached(sym, count))
+    except _Thin as exc:
+        _BRIEF.put(("news", sym, count), exc.value)
+        return FetchResult(value=exc.value)
     except DataUnavailable as exc:
         return FetchResult(value=None, error=str(exc))
 
 
 # ---------------------------------------------------------------- analyst views
-@st.cache_data(ttl=FUNDAMENTALS_TTL_S, show_spinner=False)
+@st.cache_data(ttl=FUNDAMENTALS_TTL_S, show_spinner=False, max_entries=200)
 def _analyst_cached(symbol: str) -> AnalystRaw:
     got, errors = _parts(symbol, {
         "recommendations": lambda t: t.recommendations,
@@ -172,7 +196,8 @@ def _analyst_cached(symbol: str) -> AnalystRaw:
     tg = got.get("targets")
     return _complete(AnalystRaw(recommendations=_frame(got.get("recommendations")),
                                 upgrades=_frame(got.get("upgrades")),
-                                targets=dict(tg) if isinstance(tg, dict) else {}, errors=errors, fetched_at=_now()))
+                                targets=dict(tg) if isinstance(tg, dict) else {}, errors=errors, fetched_at=_now()),
+                     ("recommendations", "targets"))
 
 
 def get_analyst_raw(symbol: str) -> FetchResult[AnalystRaw]:

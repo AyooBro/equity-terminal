@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import html
 import logging
+import re
 from datetime import datetime
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
@@ -14,9 +15,13 @@ from core.normalize import range_position
 from ui import theme
 
 
+_LINE_BREAKS = re.compile(r"\s*[\r\n\v\f\x85\u2028\u2029]\s*")
+
+
 def esc(text: object) -> str:
-    """HTML-escape any value for safe injection into markdown."""
-    return html.escape(str(text)) if text is not None else ""
+    """HTML-escape any value for safe injection into markdown. Line breaks become spaces: a blank line would
+    end the surrounding HTML block and let the rest be read as markdown."""
+    return html.escape(_LINE_BREAKS.sub(" ", str(text))) if text is not None else ""
 
 
 def html_block(markup: str) -> None:
@@ -38,11 +43,15 @@ def guarded(what: str, fn: Callable[..., Any], *args: Any) -> None:
                       unsafe_allow_html=True)
 
 
-def change_span(abs_change: float | None, pct_change: float | None, css_class: str = "") -> str:
+def change_span(abs_change: float | None, pct_change: float | None, css_class: str = "",
+                decimals: int = 2) -> str:
     """Colored '▲ +1.23 (+0.45%)' span; the arrow keeps sign readable without color."""
     ref = pct_change if not is_missing(pct_change) else abs_change
     color = theme.signed_color(ref)
-    text = fmt_change(abs_change, pct_change)
+    text = fmt_change(abs_change, None, decimals) if not is_missing(abs_change) else ""
+    if not is_missing(pct_change) or not text:
+        pct = fmt_change(None, pct_change)
+        text = f"{text} ({pct})" if text else pct
     return f'<span class="{css_class}" style="color:{color}">{theme.arrow(ref)} {esc(text)}</span>'
 
 

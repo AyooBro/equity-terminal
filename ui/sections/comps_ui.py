@@ -7,7 +7,7 @@ from core import comps
 from core.data_fin import get_peer_snapshot
 from core.fmt import fmt_big, fmt_pct, fmt_price, is_missing
 from core.models import CompanyProfile
-from core.normalize import normalize_symbol
+from core.normalize import clean_symbol
 from core.peers import OUTLIER_CAPS, PeerSnapshot, is_outlier, same_company
 from core.ratio_context import quote_major
 from ui import theme, val_charts
@@ -34,7 +34,7 @@ def pick_peers(sym: str, auto: list[PeerSnapshot]) -> list[PeerSnapshot]:
     out: list[PeerSnapshot] = []
     bad: list[str] = []
     for s in chosen:
-        s_up = normalize_symbol(s)           # 'brk.b' -> 'BRK-B', so duplicates and self are caught
+        s_up = clean_symbol(s)           # 'brk.b' -> 'BRK-B', so duplicates and self are caught
         if not s_up or any(p.symbol == s_up for p in out) or same_company(s_up, None, sym, None):
             continue
         snap = by_sym.get(s_up) or get_peer_snapshot(s_up).value

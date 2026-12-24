@@ -98,7 +98,7 @@ def _request(key: str, metrics_json: str) -> tuple[str | None, str | None]:
     except ImportError as exc:
         raise _ClaudeError("the anthropic package is not installed") from exc
     try:
-        client = anthropic.Anthropic(api_key=key, timeout=TIMEOUT_S, max_retries=2)
+        client = anthropic.Anthropic(api_key=key, timeout=TIMEOUT_S, max_retries=1)
         resp = client.beta.messages.create(
             model=MODEL, max_tokens=MAX_TOKENS, betas=_BETAS, fallbacks="default",
             output_config={"effort": "medium"}, system=SYSTEM_PROMPT,
@@ -121,7 +121,7 @@ def _request(key: str, metrics_json: str) -> tuple[str | None, str | None]:
     return text.strip(), None
 
 
-@st.cache_data(ttl=CACHE_TTL_S, show_spinner=False)
+@st.cache_data(ttl=CACHE_TTL_S, show_spinner=False, max_entries=200)
 def _cached(symbol: str, day_iso: str, _metrics_json: str) -> tuple[str | None, str | None, str]:  # noqa: ARG001
     """Cache key = (symbol, day): the leading underscore keeps the metrics JSON out of the hash.
     The API key is read inside, so it never enters the cache key either."""

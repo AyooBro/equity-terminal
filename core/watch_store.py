@@ -40,10 +40,11 @@ class GistStore:
         """JSON request; raises OSError/ValueError (urllib errors are OSErrors) for callers to catch."""
         data = json.dumps(body).encode("utf-8") if body is not None else None
         req = urllib.request.Request(API + path, data=data, method=method, headers={
-            "Authorization": f"Bearer {self._token}", "Accept": "application/vnd.github+json",
+            "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "equity-terminal",
             **({"Content-Type": "application/json"} if data is not None else {}),
         })
+        req.add_unredirected_header("Authorization", f"Bearer {self._token}")   # never follows a redirect
         with self._open(req, timeout=TIMEOUT_S) as resp:
             raw = resp.read()
         return json.loads(raw.decode("utf-8")) if raw else None
@@ -79,7 +80,8 @@ class GistStore:
 
     # ------------------------------------------------------------ public
     def load(self) -> list[wl.Entry] | None:
-        """Saved entries ([] when no gist exists yet); None when GitHub failed (do NOT overwrite then)."""
+        """Saved entries ([] when no gist exists yet); None when GitHub failed or the file is damaged
+        (do NOT overwrite then)."""
         self.last_error = None
         try:
             gist = self._call("GET", f"/gists/{self.gist_id}") if self.gist_id else self._find()
@@ -96,7 +98,11 @@ class GistStore:
             except (OSError, ValueError) as exc:
                 self._fail("load", exc)
                 return None
-        return wl.loads(text or "[]")
+        entries = wl.parse_strict(text)
+        if entries is None:      # damaged or oversized file: empty would let the next save erase it
+            self.last_error = "the saved watchlist on GitHub is damaged"
+            log.warning("watchlist load failed: %s", self.last_error)
+        return entries
 
     def save(self, entries: list[wl.Entry]) -> bool:
         """Write the entries (creating the secret gist the first time). False on failure."""

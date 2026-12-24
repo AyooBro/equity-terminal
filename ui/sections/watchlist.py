@@ -4,16 +4,16 @@ The list lives in st.session_state["watchlist"], loaded once per session. Storag
 `[watchlist] github_token` in Streamlit secrets, a secret GitHub gist (core/watch_store.py; survives cloud
 restarts, shared by every device); without it, data/watchlist.json. Each change is applied to a fresh read
 of the stored list, so edits from another device are not lost. With `[watchlist] passcode` set, the list is
-view-only until the passcode is entered (the app link is public). Quotes come from one batched download of
+view-only until the passcode is entered (ui/owner.py; the app link is public). Quotes come from one batched download of
 unadjusted daily closes; the session keeps the last batch (core.watchlist.QuoteCache) so removing a row
 redraws instantly and adding one downloads only the new symbol.
 """
 from __future__ import annotations
 
-import hmac
+import threading
 import time
 from datetime import date
-from typing import Any, Callable
+from typing import Callable
 
 import streamlit as st
 
@@ -21,9 +21,9 @@ from core import watchlist as wl
 from core.watch_store import GistStore
 from core.data import PRICE_TTL_S
 from core.data_watch import WatchQuote, get_watch_quotes
-from core.fmt import fmt_price
+from core.fmt import fmt_price, price_decimals
 from core.models import CompanyProfile
-from ui import theme
+from ui import owner, theme
 from ui.sections import search
 from ui.widgets import change_span, esc, html_block, sparkline
 
@@ -32,13 +32,7 @@ _SAVE_ERR_KEY = "watchlist_save_error"
 _QUOTES_KEY = "watchlist_quotes"         # core.watchlist.QuoteCache of this session's downloads
 _STORE_KEY = "watchlist_store"           # this session's GistStore (remembers the gist id)
 _LOAD_ERR_KEY = "watchlist_load_error"   # str when the saved list could not be read (editing paused)
-_UNLOCKED_KEY = "watchlist_unlocked"
-_BAD_KEY = "watchlist_bad_passcode"
-_PASS_KEY = "wl_pass"
-# Wrong passcodes, app-wide (all visitors): after FAIL_LIMIT in FAIL_WINDOW_S, unlocking pauses for that window.
-FAIL_LIMIT = 10
-FAIL_WINDOW_S = 15 * 60
-_failures: list[float] = []
+_commit_lock = threading.Lock()          # one read-change-save at a time, app-wide
 
 _SPARK_TITLE = "1-month daily closes (unadjusted)"
 _CHG_TITLE = ("Daily change: last close vs previous close (unadjusted daily closes, the quote header's basis, "
@@ -68,43 +62,21 @@ section[data-testid="stSidebar"][aria-expanded="true"] {{ min-width: 300px; max-
 
 
 # ---------------------------------------------------------------- storage + lock
-def _settings() -> dict[str, Any]:
-    """The [watchlist] secrets table ({} when there is no secrets file or no such table)."""
-    try:
-        return dict(st.secrets.get("watchlist", {}))
-    except Exception:          # no secrets.toml at all (local runs)
-        return {}
-
-
 def _store() -> GistStore | None:
-    token = _settings().get("github_token")
+    token = owner.settings().get("github_token")
+    token = str(token).strip() if token else ""
     if not token:
         return None
     if _STORE_KEY not in st.session_state:
-        st.session_state[_STORE_KEY] = GistStore(str(token))
+        st.session_state[_STORE_KEY] = GistStore(token)
     return st.session_state[_STORE_KEY]
-
-
-def _passcode() -> str | None:
-    code = _settings().get("passcode")
-    return str(code) if code else None
-
-
-def is_owner() -> bool:
-    """True when no passcode is set (local use) or this visitor unlocked with it. Gates paid features too."""
-    return _passcode() is None or bool(st.session_state.get(_UNLOCKED_KEY))
 
 
 def _can_edit() -> bool:
     """Editing needs a readable list (never overwrite one we could not read) and, if set, the passcode."""
     if st.session_state.get(_LOAD_ERR_KEY):
         return False
-    return is_owner()
-
-
-def _locked_out(now: float) -> bool:
-    _failures[:] = [t for t in _failures if now - t < FAIL_WINDOW_S]
-    return len(_failures) >= FAIL_LIMIT
+    return owner.is_owner()
 
 
 # ---------------------------------------------------------------- state + callbacks
@@ -122,19 +94,20 @@ def _commit(change: Callable[[list[wl.Entry]], list[wl.Entry]]) -> None:
     """Apply `change` to the freshest stored list and save it."""
     if not _can_edit():
         return
-    store = _store()
-    if store is None:
-        new = change(_entries())
-        ok = wl.save(new)
-    else:
-        fresh = store.load()
-        if fresh is None:
-            st.session_state[_SAVE_ERR_KEY] = store.last_error or True
-            return
-        new = change(fresh)
-        ok = store.save(new)
-    st.session_state[STATE_KEY] = new
-    st.session_state[_SAVE_ERR_KEY] = None if ok else ((store.last_error if store else None) or True)
+    with _commit_lock:        # two tabs adding at once must not drop each other's change
+        store = _store()
+        if store is None:
+            new = change(wl.load())
+            ok = wl.save(new)
+        else:
+            fresh = store.load()
+            if fresh is None:
+                st.session_state[_SAVE_ERR_KEY] = store.last_error or True
+                return
+            new = change(fresh)
+            ok = store.save(new)
+        st.session_state[STATE_KEY] = new
+        st.session_state[_SAVE_ERR_KEY] = None if ok else ((store.last_error if store else None) or True)
 
 
 def _on_add(symbol: str, name: str, currency: str | None) -> None:
@@ -143,25 +116,6 @@ def _on_add(symbol: str, name: str, currency: str | None) -> None:
 
 def _on_remove(symbol: str) -> None:
     _commit(lambda es: wl.remove(es, symbol))
-
-
-def _on_unlock() -> None:
-    now = time.time()
-    code = str(st.session_state.get(_PASS_KEY) or "")
-    if _locked_out(now):
-        return
-    expected = _passcode() or ""
-    if expected and hmac.compare_digest(code.encode("utf-8"), expected.encode("utf-8")):
-        st.session_state[_UNLOCKED_KEY] = True
-        st.session_state[_BAD_KEY] = False
-    else:
-        _failures.append(now)
-        st.session_state[_BAD_KEY] = True
-        time.sleep(1)          # slows guessing
-
-
-def _on_lock() -> None:
-    st.session_state[_UNLOCKED_KEY] = False
 
 
 def _on_load(symbol: str) -> None:
@@ -199,7 +153,7 @@ def _info_html(entry: wl.Entry, q: WatchQuote | None, lag: date | None = None) -
     if q is None:
         px, chg, spark = "N/A", '<span class="faint">N/A</span>', sparkline([], 60, 20, title=_SPARK_TITLE)
     else:
-        px = fmt_price(q.last, entry.get("currency"))
+        px = fmt_price(q.last, entry.get("currency"), price_decimals(entry["symbol"]))
         chg = (change_span(None, q.change_pct) if q.change_pct is not None
                else '<span class="faint">N/A</span>')
         spark = sparkline(q.closes, 60, 20, color=theme.BLUE, title=_SPARK_TITLE)
@@ -246,22 +200,9 @@ def _rows(entries: list[wl.Entry], quotes: dict[str, WatchQuote], current_sym: s
                                    on_click=_on_remove, args=(sym,))
 
 
-def _lock_ui() -> None:
-    """Owner unlock (only when a passcode is configured)."""
-    if _passcode() is None or st.session_state.get(_LOAD_ERR_KEY):
-        return
-    if st.session_state.get(_UNLOCKED_KEY):
-        st.button("🔓 Editing unlocked · lock", key="wl_lock", type="tertiary", on_click=_on_lock)
-        return
-    with st.expander("🔒 Owner: unlock editing"):
-        if _locked_out(time.time()):
-            html_block('<div class="faint wl-note">Too many wrong passcodes. Try again in 15 minutes.</div>')
-            return
-        with st.form("wl_unlock", clear_on_submit=True, border=False):
-            st.text_input("Passcode", type="password", key=_PASS_KEY, autocomplete="current-password")
-            st.form_submit_button("Unlock", on_click=_on_unlock)
-        if st.session_state.get(_BAD_KEY):
-            html_block('<div class="faint wl-note">Wrong passcode.</div>')
+def _lock_ui(load_err: str | None) -> None:
+    if not load_err:          # nothing to unlock while the list cannot be read
+        owner.lock_ui()
 
 
 def render_sidebar(current: CompanyProfile | None) -> None:
@@ -284,7 +225,7 @@ def render_sidebar(current: CompanyProfile | None) -> None:
         if not entries:
             hint = "Load a ticker and click ☆ Add to track it here." if editable else "Nothing saved yet."
             html_block(f'<div class="faint wl-note">Empty. {hint}</div>')
-            _lock_ui()
+            _lock_ui(load_err)
             return
         quotes, err = _quotes(tuple(e["symbol"] for e in entries))
         _rows(entries, quotes, current.symbol if current else None, editable)
@@ -295,4 +236,4 @@ def render_sidebar(current: CompanyProfile | None) -> None:
             older = " (rows marked 'as of' are older)" if wl.lagging(quotes) else ""
             html_block(f'<div class="faint wl-note">Unadjusted daily closes, latest {max(stamps):%Y-%m-%d}{older} · '
                        f'{len(entries)}/{wl.MAX_ITEMS} saved</div>')
-        _lock_ui()
+        _lock_ui(load_err)

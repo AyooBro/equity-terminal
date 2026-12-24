@@ -14,6 +14,7 @@ from typing import Any
 import pandas as pd
 
 from core.fmt import is_missing
+from core.ratio_context import quote_major
 
 PEER_CANDIDATES = 9          # industry rows to try (some fail / are funds)
 MIN_PEERS = 3                # fewer industry peers than this -> top up with sector leaders
@@ -79,14 +80,18 @@ def yahoo_metrics(info: dict[str, Any]) -> dict[str, float | None]:
     debt, cash = _f(info, "totalDebt"), _f(info, "totalCash")
     gross = _f(info, "grossMargins")
     de = _f(info, "debtToEquity")
+    # Yahoo divides a market cap in the quote currency by statements in the reporting currency (TM: USD ÷ JPY,
+    # P/S 0.005x), so those multiples are only usable when both are the same currency.
+    major, fin = quote_major(info.get("currency"))[0], str(info.get("financialCurrency") or "").upper()
+    mixed = bool(major and fin) and major != fin
     return {
         "pe": _pos(_f(info, "trailingPE")),
         "fwd_pe": _pos(_f(info, "forwardPE")),
         "peg": _pos(_f(info, "pegRatio")),
-        "ps": _pos(_f(info, "priceToSalesTrailing12Months")),
-        "pb": _pos(_f(info, "priceToBook")),
-        "ev_ebitda": None if financial else _pos(_f(info, "enterpriseToEbitda")),
-        "ev_sales": None if financial else _pos(_f(info, "enterpriseToRevenue")),
+        "ps": None if mixed else _pos(_f(info, "priceToSalesTrailing12Months")),
+        "pb": None if mixed else _pos(_f(info, "priceToBook")),
+        "ev_ebitda": None if financial or mixed else _pos(_f(info, "enterpriseToEbitda")),
+        "ev_sales": None if financial or mixed else _pos(_f(info, "enterpriseToRevenue")),
         "gross_margin": None if financial or not gross else gross,
         "op_margin": _f(info, "operatingMargins"),
         "net_margin": _f(info, "profitMargins"),

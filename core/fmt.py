@@ -54,12 +54,28 @@ def fmt_big(value: float | None, prefix: str = "", decimals: int = 2) -> str:
     return _signed(prefix, neg, f"{v:.{decimals}f}")
 
 
+def _digits(v: float, decimals: int) -> str:
+    """|v| with `decimals` places; values under 1 get up to 4 significant digits (never fewer than `decimals`)."""
+    if not 0 < v < 1:
+        return f"{v:,.{decimals}f}"
+    places = min(decimals + 12, 3 - math.floor(math.log10(v)))
+    text = f"{v:.{max(places, decimals)}f}"
+    whole, _, frac = text.partition(".")
+    return f"{whole}.{frac.rstrip('0').ljust(decimals, '0')}" if decimals else whole
+
+
+def price_decimals(symbol: str | None, quote_type: str | None = None) -> int:
+    """4 for exchange rates (EURUSD=X moves in the 4th decimal), 2 otherwise."""
+    return 4 if (quote_type or "").upper() == "CURRENCY" or (symbol or "").upper().endswith("=X") else 2
+
+
 def fmt_price(value: float | None, currency: str | None = None, decimals: int = 2) -> str:
-    """Price with thousands separator and currency symbol; negatives read '-$0.53' / 'GBp -1.20'."""
+    """Price with thousands separator and currency symbol; negatives read '-$0.53' / 'GBp -1.20'.
+    Below 1 it keeps 4 significant digits when they matter ('$0.00001234', '$0.8567', but '$0.53')."""
     if is_missing(value):
         return NA
     v = float(value)  # type: ignore[arg-type]
-    body = f"{abs(v):,.{decimals}f}"
+    body = _digits(abs(v), decimals)
     return _signed(currency_symbol(currency), v < 0 and body.strip("0.,") != "", body)
 
 
@@ -84,7 +100,8 @@ def fmt_change(abs_change: float | None, pct_change: float | None, decimals: int
         return NA
     parts = []
     if not is_missing(abs_change):
-        parts.append(f"{float(abs_change):+,.{decimals}f}")  # type: ignore[arg-type]
+        a = float(abs_change)  # type: ignore[arg-type]
+        parts.append(f"{'-' if a < 0 else '+'}{_digits(abs(a), decimals)}")
     if not is_missing(pct_change):
         p = fmt_pct(pct_change, decimals, signed=True)
         parts.append(f"({p})" if parts else p)

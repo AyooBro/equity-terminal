@@ -24,7 +24,7 @@ FINANCIAL_INDUSTRY_PREFIXES = ("Banks", "Insurance")   # DCF not meaningful
 OHLCV = ["open", "high", "low", "close", "volume"]
 
 _CLASS_SHARE = re.compile(r"^([A-Z]{1,5})\.([ABC])$")   # BRK.B -> BRK-B (not BP.L / 7203.T)
-_VALID_SYMBOL = re.compile(r"^[\^A-Z0-9][A-Z0-9.\-=^]{0,19}$")
+_VALID_SYMBOL = re.compile(r"[\^A-Z0-9][A-Z0-9.\-=^&]{0,19}")   # use fullmatch ("$" would accept a newline)
 
 
 def normalize_symbol(raw: str | None) -> str:
@@ -34,10 +34,17 @@ def normalize_symbol(raw: str | None) -> str:
     return f"{m.group(1)}-{m.group(2)}" if m else s
 
 
+def clean_symbol(raw: str | None) -> str:
+    """`normalize_symbol`, but "" unless the result is ticker-shaped. Use it for anything a visitor or a link
+    supplies (?t=, ?c=, typed tickers): it bounds the length and lets no markup or line break through."""
+    s = normalize_symbol(raw)
+    return s if _VALID_SYMBOL.fullmatch(s) else ""
+
+
 def looks_like_symbol(raw: str | None) -> bool:
     """Heuristic: could this text be a ticker (vs a company name)?"""
     s = (raw or "").strip().upper()
-    return bool(s) and " " not in s and bool(_VALID_SYMBOL.match(s))
+    return bool(s) and " " not in s and bool(_VALID_SYMBOL.fullmatch(s))
 
 
 def quote_type_label(quote_type: str | None) -> str:

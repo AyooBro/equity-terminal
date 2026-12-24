@@ -27,7 +27,7 @@ def _yf_download(symbols: list[str]) -> pd.DataFrame:
                        progress=False, threads=True, session=yf_session())   # shared DNS-cached session
 
 
-@st.cache_data(ttl=PRICE_TTL_S, show_spinner=False)
+@st.cache_data(ttl=PRICE_TTL_S, show_spinner=False, max_entries=100)
 def _quotes_cached(symbols: tuple[str, ...]) -> dict[str, WatchQuote]:
     res = call_with_retry(_yf_download, list(symbols), retries=2, timeout_s=25,
                           is_empty=lambda df: df is None or df.empty)

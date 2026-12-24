@@ -67,10 +67,10 @@ def test_start_symbol_never_raises_and_dedups(pool):
 
 
 def test_start_symbol_survives_internal_errors(monkeypatch, pool):
-    monkeypatch.setattr(prefetch, "normalize_symbol", _boom)
+    monkeypatch.setattr(prefetch, "clean_symbol", _boom)
     prefetch.start_symbol("XYZ")                                     # must not raise
     monkeypatch.setattr(prefetch, "_POOL", None)                    # submit itself fails
-    monkeypatch.setattr(prefetch, "normalize_symbol", lambda s: s)
+    monkeypatch.setattr(prefetch, "clean_symbol", lambda s: s)
     prefetch.start_symbol("ABC")
 
 

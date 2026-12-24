@@ -10,7 +10,7 @@ from core.fundamentals import Fundamentals
 from core.models import CompanyProfile
 from core.summary import Bullet, Summary, rule_based
 from core.summary_ai import MODEL, api_key, claude_summary
-from ui.sections.watchlist import is_owner
+from ui.owner import is_owner
 from core.summary_data import gather
 from ui import theme
 from ui.widgets import esc, guarded, html_block, section_header, skeleton

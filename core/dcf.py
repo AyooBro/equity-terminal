@@ -7,7 +7,7 @@ FCFF_t = EBIT_t × (1 − tax) + D&A_t − capex_t − ΔNWC_t, with
 Tax is charged only on positive EBIT (no tax credit for losses). Cash flows are discounted at
 year end: PV = FCFF_t / (1 + WACC)^t. Terminal value (Gordon) = FCFF_T × (1 + g) / (WACC − g), where
 FCFF_T is year-5 FCFF with capex raised to at least D&A (steady state: a business that keeps
-growing cannot spend less than depreciation forever).
+growing cannot spend less than depreciation forever) and ΔNWC restated at the terminal growth rate.
 EV = ΣPV(FCFF) + PV(TV); equity = EV − net debt − minority/preferred + equity-method investments.
 Per-share value = price × equity / market cap (same share basis as the quote, so ADRs,
 class shares, sub-unit currencies and FX need no share count).
@@ -116,6 +116,11 @@ class Result:
     warnings: list[str] = field(default_factory=list)
     error: str | None = None
 
+    @property
+    def meaningful(self) -> bool:
+        """A fair value may be quoted: positive terminal cash flow, enterprise value and equity value."""
+        return self.error is None and all(v is not None and v > 0 for v in (self.fcff_terminal, self.ev, self.equity))
+
 
 def taper(g1: float, terminal: float, years: int = YEARS) -> tuple[float, ...]:
     """Growth path from g1 in year 1 falling linearly toward terminal growth (reached in year n+1)."""
@@ -152,9 +157,11 @@ def gordon_tv(fcff_last: float, wacc: float, g: float) -> float:
 
 
 def terminal_fcff(a: Assumptions, last: Year) -> float:
-    """Year-5 FCFF normalized for the perpetuity: capex no lower than D&A."""
+    """Year-5 FCFF normalized for the perpetuity: capex no lower than D&A, and working capital that grows at the
+    terminal rate (not at year 5's). gordon_tv multiplies by (1 + g), hence the division."""
     shortfall = max(a.da_pct - a.capex_pct, 0.0) * last.revenue
-    return last.fcff - shortfall
+    d_nwc = a.nwc_pct * last.revenue * a.terminal_growth / (1 + a.terminal_growth)
+    return last.fcff + last.d_nwc - d_nwc - shortfall
 
 
 def growth_from_tv(tv: float, fcff_last: float, wacc: float) -> float | None:
@@ -183,7 +190,7 @@ def run(a: Assumptions) -> Result:
         if res.tv_share > TV_SHARE_WARN:
             res.warnings.append(f"Terminal value is {res.tv_share:.0%} of enterprise value (> {TV_SHARE_WARN:.0%}): "
                                 "the result rests mostly on the long-run assumptions.")
-    if fcff_t != last.fcff:
+    if a.da_pct > a.capex_pct:
         res.warnings.append("Terminal year uses capex = D&A (projected capex is below depreciation, which a "
                             "growing business cannot sustain forever).")
     if fcff_t <= 0:

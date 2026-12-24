@@ -89,9 +89,11 @@ def dividends_group(ctx: RatioContext, dividends: pd.Series | None, price: float
         y_val, y_formula = safe_div(paid, ctx.mcap), "Cash dividends paid (TTM) ÷ market cap"
     y_hist = paid_a / ctx.mcap_hist.reindex(ctx.inc.columns)
     eps, _ = ctx.ttm("eps_diluted")
+    # pence dividends ÷ pound EPS, or per-ADR dividends ÷ per-ordinary-share EPS, would mix units
+    per_share_ok = same_ccy and quote_major(ctx.quote_ccy)[1] == 1.0 and ctx.share_factor == 1.0
     if none_paid:
         payout, p_formula = 0.0, "No dividends"
-    elif same_ccy and ttm_dps > 0 and eps is not None and eps > 0:
+    elif per_share_ok and ttm_dps > 0 and eps is not None and eps > 0:
         # Per-share basis: cash-flow quarters can hold 5 payments (KO), distorting a cash-based ratio.
         payout, p_formula = ttm_dps / eps, "Dividends per share (last 12 months) ÷ diluted EPS (TTM)"
     else:

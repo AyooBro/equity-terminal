@@ -27,7 +27,7 @@ BASE = dcf.Assumptions(revenue0=1000.0, margin0=0.20, growth=(0.1234, 0.1111, 0.
 @pytest.mark.parametrize("v,ccy,exp", [
     (-0.53, "USD", "-$0.53"), (-1234.5, "USD", "-$1,234.50"), (-1.2, "GBp", "GBp -1.20"),
     (-1.2, "GBX", "GBp -1.20"), (-3.0, "CHF", "CHF -3.00"), (-3.0, "XYZ", "XYZ -3.00"), (-2.5, None, "-2.50"),
-    (-0.001, "USD", "$0.00"), (0.53, "USD", "$0.53"), (-1500.0, "JPY", "-¥1,500.00"),
+    (-0.001, "USD", "-$0.001"), (0.53, "USD", "$0.53"), (-1500.0, "JPY", "-¥1,500.00"),
 ])
 def test_fmt_price_negative_sign_placement(v, ccy, exp):
     assert fmt_price(v, ccy) == exp

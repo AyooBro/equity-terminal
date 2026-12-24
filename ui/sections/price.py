@@ -110,7 +110,7 @@ def render(p: CompanyProfile) -> None:
     cmp = None
     if "vs S&P 500" in overlays and p.symbol != BENCHMARK:
         bench = _benchmark(range_key)
-        if not is_intraday:
+        if not is_intraday and not bench.empty:    # an empty frame has no dates to compare
             bench = bench[bench.index >= bars.index[0] - pd.Timedelta(days=7)]
         cmp = align_for_compare(bars["close"], bench, intraday=is_intraday)
         if cmp.empty:

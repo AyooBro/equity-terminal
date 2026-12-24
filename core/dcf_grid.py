@@ -12,13 +12,14 @@ from core.dcf import Assumptions, run
 
 def grid(base: Assumptions, rows: Sequence[float], cols: Sequence[float],
          apply: Callable[[Assumptions, float, float], Assumptions]) -> list[list[float | None]]:
-    """Equity value for every (row, col) pair; None where the model cannot run."""
+    """Equity value for every (row, col) pair; None where the model cannot run or its result is
+    not meaningful (negative terminal cash flow)."""
     out = []
     for r in rows:
         line = []
         for c in cols:
             res = run(apply(base, r, c))
-            line.append(res.equity if res.error is None else None)
+            line.append(None if res.error or (res.equity > 0 and not res.meaningful) else res.equity)
         out.append(line)
     return out
 

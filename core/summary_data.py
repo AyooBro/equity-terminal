@@ -124,9 +124,13 @@ def _dcf(p: CompanyProfile, fund: Fundamentals, gaps: list[str]) -> dict[str, An
     if fair is None:
         gaps.append("dcf: no per-share value (price or market cap missing)")
         return None
-    if fair <= 0:   # negative equity: a fair value / range would only mislead; keep why (EV < 0 or claims > EV)
-        return {"note": "negative equity value: default DCF not meaningful", "wacc": r4(a.wacc),
+    # negative equity or terminal cash flow: a fair value / range would only mislead; keep why (EV < 0, claims > EV)
+    if not res.meaningful:
+        note = {"note": "negative equity value: default DCF not meaningful", "wacc": r4(a.wacc),
                 "ev_negative": bool(res.ev is not None and res.ev <= 0), "net_cash": bool(a.net_debt < 0)}
+        if fair > 0:
+            note.update(note="negative long-run cash flow: default DCF not meaningful", equity_positive=True)
+        return note
     rng = valuation.dcf_range(a, ctx.mcap, p.price, dcf.max_terminal_growth(setup.rf))
     d = {"fair": px(fair), "upside": r4(dcf.upside(fair, p.price)), "verdict": dcf.verdict(fair, p.price),
          "low": px(rng[0]) if rng and rng[0] is not None and rng[0] > 0 else None,
@@ -140,8 +144,11 @@ def _comps(p: CompanyProfile, fund: Fundamentals) -> dict[str, Any] | None:
     if not peers:
         return None
     subject = valuation.subject_metrics(fund.ctx, fund.info or {}, p.price, p.is_financial)
-    mids = {i.key: px(i.mid) for i in comps.implied_all(subject, peers) if i.ok and i.mid and i.mid > 0}
-    return {"n_peers": len(peers), "implied": mids} if mids else None
+    done = [i for i in comps.implied_all(subject, peers) if i.ok and i.mid is not None]
+    d = {"n_peers": len(peers), "implied": {i.key: px(i.mid) for i in done if i.mid > 0}}
+    if nonpos := [i.key for i in done if i.mid <= 0]:
+        d["implied_not_positive"] = nonpos       # debt exceeds the implied enterprise value: say so, don't hide it
+    return d if done else None
 
 
 def _valuation(p: CompanyProfile, fund: Fundamentals, gaps: list[str]) -> dict[str, Any]:

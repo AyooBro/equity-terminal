@@ -12,6 +12,7 @@ BASE = dcf.Assumptions(revenue0=1000.0, margin0=0.20, growth=(0.10,) * 5, target
                        capex_pct=0.05, da_pct=0.05, nwc_pct=0.10, wacc=0.10, terminal_growth=0.02,
                        net_debt=100.0, minority=0.0, exit_multiple=10.0)
 PV_EACH = 1000 * (0.15 - 0.1 * 0.1 / 1.1)
+PV_T = 1000 * (0.15 - 0.1 * 0.02 / 1.02)     # terminal year: working capital grows at 2%, not 10%
 
 
 def test_projection_year1():
@@ -28,11 +29,11 @@ def test_full_dcf_closed_form():
     r = dcf.run(BASE)
     assert r.error is None
     assert r.pv_fcff == pytest.approx(5 * PV_EACH)
-    assert r.pv_tv == pytest.approx(PV_EACH * 1.02 / 0.08)
-    assert r.tv == pytest.approx(PV_EACH * 1.1 ** 5 * 1.02 / 0.08)
-    assert r.ev == pytest.approx(5 * PV_EACH + PV_EACH * 12.75)
+    assert r.pv_tv == pytest.approx(PV_T * 1.02 / 0.08)
+    assert r.tv == pytest.approx(PV_T * 1.1 ** 5 * 1.02 / 0.08)
+    assert r.ev == pytest.approx(5 * PV_EACH + PV_T * 12.75)
     assert r.equity == pytest.approx(r.ev - 100)
-    assert r.tv_share == pytest.approx(12.75 / 17.75)
+    assert r.tv_share == pytest.approx(PV_T * 12.75 / (5 * PV_EACH + PV_T * 12.75))
     assert not any("Terminal value is" in w for w in r.warnings)   # 71.8% < 75%
 
 
@@ -47,7 +48,7 @@ def test_exit_multiple_cross_check():
     assert r.exit_equity == pytest.approx(r.exit_ev - 100)
     # implied growth reproduces the exit TV through the Gordon formula
     g = r.exit_implied_growth
-    assert dcf.gordon_tv(last.fcff, 0.10, g) == pytest.approx(exit_tv)
+    assert dcf.gordon_tv(r.fcff_terminal, 0.10, g) == pytest.approx(exit_tv)
 
 
 def test_margin_path_and_taper():
@@ -155,10 +156,11 @@ def test_terminal_capex_at_least_da():
     a = replace(BASE, capex_pct=0.03, da_pct=0.06)
     r = dcf.run(a)
     last = r.years[-1]
-    assert r.fcff_terminal == pytest.approx(last.fcff - 0.03 * last.revenue)
+    d_nwc = 0.1 * last.revenue * 0.02 / 1.02
+    assert r.fcff_terminal == pytest.approx(last.fcff + last.d_nwc - d_nwc - 0.03 * last.revenue)
     assert r.tv == pytest.approx(r.fcff_terminal * 1.02 / 0.08)
     assert any("capex = D&A" in w for w in r.warnings)
-    assert dcf.run(BASE).fcff_terminal == pytest.approx(dcf.run(BASE).years[-1].fcff)
+    assert dcf.run(BASE).fcff_terminal == pytest.approx(PV_T * 1.1 ** 5)
 
 
 def test_equity_method_investments_added_back():

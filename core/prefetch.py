@@ -19,7 +19,7 @@ from core.data_events import get_analyst_raw, get_earnings_raw, get_news_raw, ge
 from core.data_fin import get_close_series, get_dividends, get_financials, get_fx_series, get_peers
 from core.fundamentals import PEER_LIMIT, load_fundamentals, subject_cap_usd
 from core.models import CompanyProfile
-from core.normalize import normalize_symbol
+from core.normalize import clean_symbol
 from core.ratio_context import quote_major
 
 log = logging.getLogger(__name__)
@@ -27,6 +27,8 @@ log = logging.getLogger(__name__)
 RECENT_S = 60.0          # a symbol/phase submitted within the last minute is not resubmitted
 _MAX_KEYS = 256          # bound the de-dup table
 _POOL = ThreadPoolExecutor(max_workers=12, thread_name_prefix="prefetch")
+MAX_PENDING = 80         # queued + running jobs, app-wide; beyond it warm-ups are skipped (pages still load)
+_slots = threading.BoundedSemaphore(MAX_PENDING)
 _started: dict[tuple[str, str], float] = {}
 _lock = threading.Lock()
 
@@ -51,11 +53,20 @@ def _run(fn: Callable[..., Any], *args: Any) -> None:
         fn(*args)
     except Exception:  # noqa: BLE001 - background warm-up must never surface errors
         log.debug("prefetch %s failed", getattr(fn, "__name__", fn), exc_info=True)
+    finally:
+        _slots.release()
 
 
 def _submit(jobs: list[Job]) -> None:
     for fn, args in jobs:
-        _POOL.submit(_run, fn, *args)
+        if not _slots.acquire(blocking=False):
+            log.info("prefetch queue full: skipping the rest")
+            return
+        try:
+            _POOL.submit(_run, fn, *args)
+        except Exception:
+            _slots.release()
+            raise
 
 
 def _profile_then_fundamentals(symbol: str) -> None:
@@ -81,6 +92,9 @@ def profile_jobs(profile: CompanyProfile) -> list[Job]:
     """Phase B (profile known): statements, closes, dividends, FX, events, peers. Funds: none."""
     if profile.is_fund:
         return []
+    if profile.basic_only and not profile.financial_currency:   # load_fundamentals shows no statements then
+        return [(get_close_series, (profile.symbol,)), (get_earnings_raw, (profile.symbol,)),
+                (get_ownership_raw, (profile.symbol,)), (get_analyst_raw, (profile.symbol,))]
     sym, fin_ccy = profile.symbol, profile.financial_currency or profile.currency
     major, _ = quote_major(profile.currency)
     jobs: list[Job] = [(get_financials, (sym, fin_ccy)), (get_close_series, (sym,)), (get_dividends, (sym,)),
@@ -97,7 +111,7 @@ def profile_jobs(profile: CompanyProfile) -> list[Job]:
 def start_symbol(symbol: str | None) -> None:
     """Warm everything that needs only the ticker symbol. Never raises."""
     try:
-        sym = normalize_symbol(symbol or "")
+        sym = clean_symbol(symbol)
         if sym and _once((sym, "symbol")):
             ensure_shared_session()
             _submit(symbol_jobs(sym))

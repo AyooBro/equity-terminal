@@ -113,13 +113,14 @@ def valuation(ctx: RatioContext, info: dict) -> list[Ratio]:
                hist=div_series(mh, eq_a.where(eq_a > 0)), formula="Market cap ÷ shareholders' equity (book)",
                note="n/m: negative equity" if eq is not None and eq <= 0 else None),
     ]
-    ev_note = NM_BANK if ctx.is_financial else None
+    ev_note = NM_BANK if ctx.is_financial else (
+        "n/m: cash exceeds market cap plus debt" if ev is not None and ev <= 0 else None)
     ebitda_a = ebitda_annual(ctx)
-    out.append(_ratio(ctx, "ev_ebitda", "EV/EBITDA", g, safe_div(ev, _pos(ebitda)), basis=b_e, hib=False,
+    out.append(_ratio(ctx, "ev_ebitda", "EV/EBITDA", g, safe_div(_pos(ev), _pos(ebitda)), basis=b_e, hib=False,
                       hist=None if ctx.is_financial else div_series(ev_hist(ctx), ebitda_a.where(ebitda_a > 0)),
                       formula="(Market cap + total debt − cash & ST investments) ÷ EBITDA (TTM)",
                       note=ev_note or ("n/m: negative EBITDA" if ebitda is not None and ebitda <= 0 else None)))
-    out.append(_ratio(ctx, "ev_sales", "EV/Sales", g, safe_div(ev, _pos(rev)), basis=b_rev, hib=False,
+    out.append(_ratio(ctx, "ev_sales", "EV/Sales", g, safe_div(_pos(ev), _pos(rev)), basis=b_rev, hib=False,
                       hist=None if ctx.is_financial else div_series(ev_hist(ctx), ctx.revenue_annual),
                       formula="Enterprise value ÷ revenue (TTM)", note=ev_note))
     if ctx.mcap is None:

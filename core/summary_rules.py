@@ -200,11 +200,19 @@ def valuation(m: dict, ccy: str | None, price: float | None) -> list[Bullet]:
         tail = f"; their median {fmt_price(med, ccy)} is {_pct(cu)} vs price" if cu is not None else ""
         out.append(Bullet(f"Peer-median multiples imply {lst}{tail}.", tone,
                           "Implied price = price × implied equity ÷ market cap, at the peer-median multiple"))
+    neg = _g(v, "comps", "implied_not_positive") or []
+    if neg:
+        out.append(Bullet(f"{', '.join(_COMP_LABELS.get(k, k) for k in neg)} at the peer median would leave nothing "
+                          "for shareholders: net debt exceeds the implied enterprise value.", "neg",
+                          "Left out of the implied-price median above"))
     return out
 
 
 def _neg_equity_text(d: dict) -> str:
     """Why the default DCF equity is negative, from its actual cause (never blames debt for a net-cash company)."""
+    if d.get("equity_positive"):
+        return ("The default DCF projects negative free cash flow in the long run, so its fair value is not "
+                "meaningful here.")
     if d.get("ev_negative") or d.get("net_cash"):
         cash = ", and the company's net cash does not offset it" if d.get("net_cash") else ""
         why = f"the projected free cash flows, terminal value included, have a negative present value{cash}"

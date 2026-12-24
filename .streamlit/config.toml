@@ -9,9 +9,11 @@ font = "sans serif"
 [server]
 headless = true
 runOnSave = false
+maxCacheDataSize = "300mb"   # the cloud host has ~1 GB for all visitors together
 
 [browser]
 gatherUsageStats = false
 
 [client]
 toolbarMode = "minimal"
+showErrorDetails = "type"    # visitors never see code or file paths in an error
